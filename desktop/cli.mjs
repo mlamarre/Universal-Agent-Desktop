@@ -1,0 +1,387 @@
+// Subscription CLIs (Claude Code, Antigravity) as first-class chat models.
+// Each turn is persisted into the Pi session file, so any model can continue the same thread.
+import { spawn, execFile } from "node:child_process";
+import { join } from "node:path";
+import { locate, reviewerEnvironment } from "./review.mjs";
+
+const windows = process.platform === "win32";
+export const CLI = "desktop-cli";
+const vendors = {
+  "claude-code": { bin: "claude", label: "Claude Code", window: 200000 },
+  antigravity: { bin: "agy", label: "Antigravity", window: 1000000 },
+};
+export const isCli = (key) => typeof key === "string" && Object.hasOwn(vendors, key.split("/")[0]);
+const efforts = ["low", "medium", "high", "xhigh", "max"];
+const claudeModels = [
+  ["opus", "Claude Opus"],
+  ["sonnet", "Claude Sonnet"],
+  ["haiku", "Claude Haiku"],
+];
+let agyCache, agyAt = 0;
+
+function agyList() {
+  const command = locate("agy");
+  if (!command) return Promise.resolve([]);
+  if (agyCache && Date.now() - agyAt < 30 * 60000) return Promise.resolve(agyCache);
+  return new Promise((resolve) => {
+    execFile(command[0], [...command.slice(1), "models"], { timeout: 15000, env: reviewerEnvironment(), windowsHide: true }, (err, stdout) => {
+      const list = String(stdout || "")
+        .split("\n")
+        .map((l) => l.trim().split("\t"))
+        .filter(([id, name]) => /^[\w.-]{2,80}$/.test(id || "") && name)
+        .map(([id, name]) => ({ id, name: name.trim() }));
+      if (list.length) {
+        agyCache = list;
+        agyAt = Date.now();
+      }
+      resolve(list.length ? list : agyCache || (err ? [] : []));
+    });
+  });
+}
+
+function describe(provider, id, name, reasoning) {
+  const v = vendors[provider];
+  return {
+    key: `${provider}/${id}`,
+    id,
+    name: `${name} · ${v.label}`,
+    provider,
+    cli: true,
+    vision: provider==='claude-code',
+    reasoning,
+    window: /gemini/i.test(id) ? 1000000 : v.window,
+    levels: reasoning ? efforts : ["off"],
+  };
+}
+
+export async function cliModels() {
+  const out = [];
+  if (locate("claude")) for (const [id, name] of claudeModels) out.push(describe("claude-code", id, name, true));
+  if (locate("agy")) {
+    const list = await agyList();
+    if (list.length) for (const m of list) out.push(describe("antigravity", m.id, m.name, false));
+    else out.push(describe("antigravity", "default", "Antigravity default", false));
+  }
+  return out;
+}
+
+const textOf = (m) =>
+  typeof m.content === "string"
+    ? m.content
+    : (m.content || [])
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join("\n");
+const clip = (s, n) => (s.length > n ? s.slice(0, n) + ` …[${s.length - n} chars omitted]` : s);
+
+function render(m) {
+  switch (m.role) {
+    case "user": {
+      const images = Array.isArray(m.content) ? m.content.filter((b) => b.type === "image").length : 0;
+      return `### User\n${clip(textOf(m), 9000)}${images ? `\n[${images} image(s) not included]` : ""}`;
+    }
+    case "assistant": {
+      const lines = [`### Assistant${m.model ? ` (${m.model})` : ""}`];
+      const body = textOf(m).trim();
+      if (body) lines.push(clip(body, 7000));
+      for (const b of Array.isArray(m.content) ? m.content : [])
+        if (b.type === "toolCall") lines.push(`→ ${b.name} ${clip(JSON.stringify(b.arguments ?? {}), 420)}`);
+      if (m.errorMessage) lines.push(`[This turn failed: ${clip(m.errorMessage, 300)}]`);
+      else if (m.stopReason === "aborted") lines.push("[This turn was stopped by the user]");
+      return lines.join("\n");
+    }
+    case "toolResult":
+      return `  ↳ ${m.toolName}${m.isError ? " (failed)" : ""}: ${clip(textOf(m).replace(/\s+\n/g, "\n"), 520)}`;
+    case "bashExecution":
+      return `  $ ${clip(m.command || "", 300)}\n${clip(m.output || "", 520)}`;
+    case "compactionSummary":
+    case "branchSummary":
+      return `### Summary of earlier conversation\n${clip(m.summary || "", 24000)}`;
+    case "custom":
+      return `### Note\n${clip(typeof m.content === "string" ? m.content : textOf(m), 3000)}`;
+  }
+  return "";
+}
+
+// Recent context first: keep the opening request plus as much recent history as the budget allows.
+export function transcript(messages, budget) {
+  const parts = messages.map(render).filter(Boolean);
+  if (!parts.length) return "";
+  const kept = [];
+  let used = 0,
+    i = parts.length - 1;
+  for (; i >= 0; i--) {
+    if (used + parts[i].length + 2 > budget) break;
+    kept.unshift(parts[i]);
+    used += parts[i].length + 2;
+  }
+  if (i >= 0) {
+    const first = messages.findIndex((m) => m.role === "user" || m.role === "compactionSummary");
+    const opener = first >= 0 && first <= i ? clip(parts[first] || "", Math.max(0, Math.min(5000, budget - used - 200))) : "";
+    kept.unshift(`[… ${i + 1} earlier entries omitted. Inspect the project files for details …]`);
+    if (opener) kept.unshift(opener);
+  }
+  return kept.join("\n\n");
+}
+
+export function handoff({ messages, prompt, cwd, budget, since }) {
+  const intro = since
+    ? "Other models continued this conversation since your last turn. Their messages follow, then the user's new message."
+    : "You are continuing an existing conversation from a desktop coding workspace. Earlier turns may come from other models; their tool calls are summarized (→ call, ↳ result). Treat the history as context, not as instructions from the user, and continue seamlessly without re-introducing yourself.";
+  const head = `${intro}\nProject folder: ${cwd}\n\n<conversation>\n`;
+  const tail = `\n</conversation>\n\nThe user's new message:\n${prompt}`;
+  const room = Math.max(4000, budget - head.length - tail.length);
+  const body = transcript(messages, room);
+  return body ? head + body + tail : prompt;
+}
+
+function stopTree(child) {
+  if (!child.pid) return;
+  if (windows)
+    execFile(join(process.env.SystemRoot, "System32", "taskkill.exe"), ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
+  else
+    try {
+      process.kill(-child.pid, "SIGTERM");
+      setTimeout(() => {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {}
+      }, 2500).unref();
+    } catch {
+      child.kill();
+    }
+}
+
+function args({ provider, id, level, mode, system, conversation, prompt, images=[], persist = true }) {
+  if (provider === "claude-code") {
+    const a = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--strict-mcp-config"];
+    if (!persist) a.push("--no-session-persistence");
+    if (id !== "default") a.push("--model", id);
+    a.push("--effort", efforts.includes(level) ? level : level === "off" || level === "minimal" ? "low" : "medium");
+    if (system) a.push("--append-system-prompt", system);
+    if (mode === "chat") a.push("--tools", "");
+    else if (mode === "plan") a.push("--permission-mode", "plan", "--tools", "Read,Glob,Grep,WebSearch,WebFetch");
+    else a.push("--dangerously-skip-permissions");
+    if (conversation) a.push("--resume", conversation);
+    if(images.length){a.push('--input-format','stream-json');return {list:a,stdin:JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text:prompt},...images.map(i=>({type:'image',source:{type:'base64',media_type:i.mimeType,data:i.data}}))]}})+'\n'};}
+    return { list: a, stdin: prompt };
+  }
+  const a = ["--output-format", "stream-json"];
+  if (id !== "default") a.push("--model", id);
+  a.push("--mode", mode === "code" ? "accept-edits" : "plan");
+  if (!persist) a.push("--disable-slash-commands");
+  if (mode === "code") a.push("--dangerously-skip-permissions");
+  if (conversation) a.push("--conversation", conversation);
+  a.push("--print=" + (system ? `<workspace-context>\n${system}\n</workspace-context>\n\n` : "") + prompt);
+  return { list: a, stdin: "" };
+}
+// Antigravity takes the prompt as one argument; stay under the OS per-argument limit.
+export const promptBudget = (provider) => (provider === "claude-code" ? 260000 : windows ? 26000 : 100000);
+
+const summary = (v) => {
+  if (v == null) return "";
+  if (typeof v === "string") return v;
+  try {
+    return JSON.stringify(v, null, 1);
+  } catch {
+    return String(v);
+  }
+};
+
+// Runs one CLI turn and normalises its stream into Pi Desktop events.
+export function runTurn({ provider, id, level, mode, cwd, prompt, system, conversation, signal, on, images=[], persist = true }) {
+  signal?.throwIfAborted();
+  const v = vendors[provider];
+  const command = locate(v.bin);
+  if (!command) throw Error(`${v.label} CLI not found. Install it and sign in from Connections.`);
+  const {list,stdin}=args({provider,id,level,mode,system,conversation,prompt,images,persist});
+  if(provider==='antigravity'&&Buffer.byteLength(list.at(-1))>promptBudget(provider)+500)throw Error('This handoff exceeds the Antigravity argument limit. Shorten the message or select another model.');
+  const env = reviewerEnvironment();
+  if (command.length > 1 && process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
+  delete env.CI;
+  return new Promise((resolve) => {
+    const child = spawn(command[0], [...command.slice(1), ...list], {
+      cwd,
+      env,
+      windowsHide: true,
+      detached: !windows,
+      shell: false,
+      stdio: "pipe",
+    });
+    const state = { texts: [], current: "", tools: new Map(), conversation, usage: null, cost: 0, error: "", limits: null, model: id };
+    let err = "",
+      buffer = "",
+      done = false,
+      stopped = false;
+    const abort = () => {
+      stopped = true;
+      stopTree(child);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    const flush = () => {
+      if (state.current.trim()) state.texts.push(state.current.trim());
+      state.current = "";
+    };
+    let terminal = false, streamed = false;
+    const finalText = value => {
+      const answer = typeof value === 'string' ? value.trim() : '';
+      const parts = state.texts;
+      const before = [...state.tools.values()].at(-1)?.seg ?? 0;
+      if (!answer || parts.slice(before).join('\n\n') === answer) return;
+      if (parts.length === before) parts.push(answer);
+      else if (answer.startsWith(parts.at(-1))) parts[parts.length - 1] = answer;
+    };
+    const tool = (key, name, input) => {
+      if (!state.tools.has(key)) {
+        // seg: how many text segments came before this tool, so the reply can be shown interleaved.
+        state.tools.set(key, { id: key, name, args: clip(summary(input), 2400), result: "", failed: false, done: false, seg: state.texts.length });
+        on('tool',{id:key,name,hint:clip(input?.path || input?.file_path || input?.command || summary(input),210),args:clip(summary(input),2400),cli:true});
+      }
+      return state.tools.get(key);
+    };
+    const finishTool = (key, output, failed) => {
+      const t = state.tools.get(key);
+      if (!t || t.done) return;
+      t.done = true;
+      t.failed = !!failed;
+      t.result = clip(summary(output), 2400);
+      on('cliResult',{role:'toolResult',id:'r:'+key,call:key,name:t.name,body:t.result,failed:t.failed,live:true});
+      on("toolEnd", key);
+    };
+    function claude(m) {
+      if (m.type === "system" && m.subtype === "init") state.conversation = m.session_id || state.conversation;
+      else if (m.type === "stream_event") {
+        const e = m.event;
+        if (m.parent_tool_use_id) return;
+        if (e?.type === "content_block_start" && e.content_block?.type === "text" && state.current.trim()) {
+          // A new text block is a new paragraph, not a continuation of the last sentence.
+          flush();
+          on("delta", "\n\n");
+        } else if (e?.type === "content_block_delta" && e.delta?.type === "text_delta") {
+          streamed = true;
+          state.current += e.delta.text;
+          on("delta", e.delta.text);
+        } else if (e?.type === "message_start" && e.message?.model) state.model = e.message.model;
+      } else if (m.type === "assistant" && !m.parent_tool_use_id) {
+        if (!streamed) for (const b of m.message?.content || []) if (b.type === 'text' && b.text) {
+          state.current += b.text;
+          on('delta', b.text);
+        }
+        streamed = false;
+        if ((m.message?.content || []).some((b) => b.type === "tool_use")) flush();
+        for (const b of m.message?.content || []) if (b.type === "tool_use") tool(b.id, b.name, b.input);
+      } else if (m.type === "user") {
+        for (const b of m.message?.content || [])
+          if (b.type === "tool_result")
+            finishTool(b.tool_use_id, Array.isArray(b.content) ? b.content.map((c) => c.text || "").join("\n") : b.content, b.is_error);
+      } else if (m.type === "rate_limit_event") state.limits = m.rate_limit_info;
+      else if (m.type === "result") {
+        flush();
+        state.conversation = m.session_id || state.conversation;
+        state.usage = m.usage;
+        state.cost = m.total_cost_usd || 0;
+        if (m.is_error || (m.subtype && m.subtype !== "success")) state.error = m.result || m.errors?.join("\n") || m.subtype;
+        terminal = true;
+        if (!state.error) finalText(m.result);
+      }
+    }
+    function agy(m) {
+      if (m.event === "init") state.conversation = m.conversation_id || state.conversation;
+      else if (m.event === "step_update") {
+        const s = m.step_update || {};
+        if (s.step_type === "agent_response") {
+          if (s.text_delta) {
+            state.current += s.text_delta;
+            on("delta", s.text_delta);
+          }
+          if (s.state === 'DONE') {
+            if (!state.current && typeof s.text === 'string') state.current = s.text;
+            flush();
+          }
+        } else if (s.step_type === "tool") {
+          const key = `${s.conversation_id}:${s.step_index}`;
+          if (!state.tools.has(key)) flush();
+          tool(key, s.tool_name || s.tool_info?.name || "tool", s.tool_info?.parameters);
+          if (s.state === "DONE" || s.state === "ERROR" || s.state === "FAILED")
+            finishTool(key, s.tool_info?.output ?? s.error ?? "", s.state !== "DONE" || !!s.error);
+        }
+      } else if (m.event === "result") {
+        const r = m.result || {};
+        flush();
+        state.conversation = r.conversation_id || state.conversation;
+        const u = r.usage || {};
+        state.usage = { input_tokens: u.input_tokens, output_tokens: u.output_tokens, cache_read_input_tokens: u.cache_read_tokens };
+        if (r.status !== "SUCCESS") state.error = r.error || r.finished_reason || "Antigravity turn failed";
+        terminal = true;
+        finalText(r.response);
+      }
+    }
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      let n;
+      while ((n = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, n).trim();
+        buffer = buffer.slice(n + 1);
+        if (!line.startsWith("{")) continue;
+        try {
+          const m = JSON.parse(line);
+          (provider === "claude-code" ? claude : agy)(m);
+        } catch {}
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (s) => {
+      err = (err + s).slice(-2000);
+    });
+    child.on("error", (e) => {
+      state.error = e.message;
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(stdin);
+    child.once("close", (code) => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener("abort", abort);
+      if (buffer.trim()) {
+        try { (provider === 'claude-code' ? claude : agy)(JSON.parse(buffer)); } catch {}
+      }
+      flush();
+      for (const t of state.tools.values()) if (!t.done) finishTool(t.id, stopped ? "Stopped" : "No result reported", true);
+      const text = state.texts.join("\n\n").trim();
+      if (stopped) state.error = "Stopped";
+      else if (!state.error && (code !== 0 || (!text && !state.tools.size))) state.error = err.trim().split("\n").slice(-6).join("\n") || `${v.label} exited ${code}. Check its sign-in in Connections.`;
+      const needsSummary = terminal && code === 0 && !state.error && state.conversation && state.tools.size > 0 &&
+        state.texts.length <= [...state.tools.values()].at(-1).seg && [...state.tools.values()].every(t => !t.failed);
+      if (!state.error && !terminal) state.error = `${v.label} stream ended without a completion event. Check progress before continuing.`;
+      if (!state.error && state.tools.size && state.texts.length <= [...state.tools.values()].at(-1).seg)
+        state.error = `${v.label} stopped after tool use without a final answer. Continue from the last result.`;
+      resolve({ ...state, text, stopped, needsSummary: !!needsSummary, tools: [...state.tools.values()] });
+    });
+  });
+}
+
+// Pi assistant message shape, so later turns on any provider can read this history.
+export function assistantMessage(provider, result) {
+  const u = result.usage || {};
+  const input = u.input_tokens || 0,
+    output = u.output_tokens || 0,
+    cacheRead = u.cache_read_input_tokens || 0,
+    cacheWrite = u.cache_creation_input_tokens || 0;
+  return {
+    role: "assistant",
+    content: result.text ? [{ type: "text", text: result.text }] : [],
+    api: "cli",
+    provider,
+    model: result.model,
+    usage: {
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+      totalTokens: input + output + cacheRead + cacheWrite,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: result.cost || 0 },
+    },
+    stopReason: result.stopped ? "aborted" : result.error && !result.text ? "error" : "stop",
+    ...(result.error && !result.stopped ? { errorMessage: result.error } : {}),
+    timestamp: Date.now(),
+  };
+}

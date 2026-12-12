@@ -1,0 +1,1894 @@
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Plus,
+  Search,
+  PanelLeft,
+  PanelRight, ChevronsLeftRight,
+  Settings2,
+  Library,
+  FolderOpen,
+  ChevronDown,
+  ChevronRight,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpRight,
+  Paperclip,
+  Square,
+  MessageSquare,
+  Code2,
+  Compass,
+  Brain,
+  Users,
+  GitCompare,
+  GitFork,
+  FileDown,
+  Ellipsis,
+  Pin,
+  Archive,
+  ArchiveRestore,
+  Pencil,
+  X,
+  Check,
+  BookOpen,
+  FileText,
+  Image,
+  Layers3,
+  Cpu,
+  RefreshCw,
+  LoaderCircle,
+  SlidersHorizontal,
+  TriangleAlert,
+  ShieldCheck,
+  Folder,
+  Command,
+  Trash2,
+  TerminalSquare,
+  Lightbulb,
+  ListChecks,
+  ScanSearch,
+  Feather,
+  Keyboard,
+  NotebookPen,
+  Clock3,
+  Settings,
+  FileCode2,
+  SendHorizontal,
+} from "lucide-react";
+import {
+  api,
+  IconButton,
+  Transcript,
+  Dialog,
+  Picker,
+  baseName,
+  relative,
+  pretty,
+  number,
+  Diff,
+  vendor,
+  renderBase,
+} from "./components";
+import { Inspector, Settings as SettingsView } from "./panels";
+import './style.css';
+import {useJobs} from './jobs';
+import { Connections, Dock, Light, Activity, Deck, Readout, vendorOf } from "./workspace";
+import { Globe, Blocks, ShieldOff, Workflow, Sparkles, RotateCcw } from "lucide-react";
+import './light.css';
+import './finish.css';
+import './focus.css';
+import { effortFor } from './effort.mjs';
+import { contextUsage } from './session-view.mjs';
+import {Filament,RunPulse} from './optics';
+import { useSupergoals, SupergoalStrip, SupergoalDialog } from "./supergoals";
+import { Target } from "lucide-react";
+const continuePrompt = (error) =>
+  `Continue from where the conversation stopped${error ? ` (the last turn failed: ${error.slice(0, 240)})` : ""}. First check the current state of the files and what was already done, then carry on with the most recent unfinished request without redoing completed work.`;
+
+const modes = {
+  chat: { icon: MessageSquare, name: "Chat", sub: "Conversation only · no tools" },
+  plan: { icon: Compass, name: "Plan", sub: "Inspect project files, no shell or file edits" },
+  code: { icon: Code2, name: "Code", sub: "Edit files and run commands · full access unless the shield is on" },
+};
+const presets = [
+  {
+    title: "Explore a project",
+    icon: ScanSearch,
+    mode: "plan",
+    text: "Explore this project without making changes. Map its architecture, key entry points, build commands, and the best place to start. Cite the files you inspect.",
+  },
+  {
+    title: "Plan a feature",
+    icon: ListChecks,
+    mode: "plan",
+    text: "Help me design a feature. Inspect the relevant code, identify constraints, and propose a staged implementation with tests. Ask about ambiguous requirements before making assumptions.\n\nFeature: ",
+  },
+  {
+    title: "Fix a bug",
+    icon: FileCode2,
+    mode: "code",
+    text: "Investigate the following issue. Find the root cause, propose the smallest safe fix, and verify it with a regression test.\n\nIssue: ",
+  },
+  {
+    title: "Review changes",
+    icon: GitCompare,
+    mode: "plan",
+    text: "Review the following changes. Prioritize correctness and missing test coverage. Report concrete findings with locations, severity and suggested fixes.\n\n",
+  },
+  {
+    title: "Simplify code",
+    icon: Feather,
+    mode: "code",
+    text: "Simplify the following code without changing its public behavior. Focus on readability, remove duplication, and validate with existing tests.\n\n",
+  },
+  {
+    title: "Write a handoff",
+    icon: NotebookPen,
+    mode: "chat",
+    text: "Write a concise handoff for another engineer: decisions, files changed, tests run, outstanding risks, and next steps. Distinguish confirmed facts from assumptions.",
+  },
+  {
+    title: "Compare approaches",
+    icon: Lightbulb,
+    mode: "chat",
+    text: "Compare three approaches to this problem. Evaluate trade-offs, cost, reversibility, and failure modes. End with one recommendation.\n\n",
+  },
+];
+const shortcuts = [
+  ["/continue", "Continue the interrupted turn"],
+  ["/supergoal", "Work toward a goal in rounds, across usage limits", "supergoal"],
+  ['/model','Choose model','models'],
+  ['/terminal','Open shell'],['/browser','Preview a page'],['/connections','Apps and services','connections'],
+  ["/plan", "Inspect without editing"],
+  ['/code','Use all coding tools'],
+  ["/chat", "Disable all tools"],
+  ["/team", "Manage reviewers"],
+  ["/memory", "Project notes"],
+  ["/prompts", "Open prompt library", "library"],
+  ["/compact", "Summarize older messages", "compact"],
+  ["/settings", "Connect providers", "settings"],
+  ["/help", "Keyboard shortcuts", "keys"],
+];
+const defaults = {
+  theme:'dark',ask:false,font:'Manrope',palette:'aurora',web:true,
+  zoom: 1,
+  notify: false,
+  serif: false,
+  reduce: false,
+  drafts: true,
+  instructions: "",
+  level:'auto',mode:'code',
+};
+const read = (key, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem("pi:" + key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+function persist(key, value) {
+  try {
+    if (value === undefined) localStorage.removeItem("pi:" + key);
+    else localStorage.setItem("pi:" + key, JSON.stringify(value));
+  } catch {
+    window.dispatchEvent(new Event("storagefull"));
+  }
+}
+function useSaved(key, initial) {
+  const [value,set]=useState(()=>{const saved=read(key,initial);if(key!=='prefs')return saved;return {...defaults,...saved,...(saved.ask===undefined?{mode:'code',theme:'dark'}:{})};});
+  return [
+    value,
+    (next) => {
+      persist(key, next);
+      set(next);
+    },
+  ];
+}
+const clean = (e) => String(e?.message || e).replace(/^Error invoking remote method .*?: Error: /, "");
+const empty = { rows: [], title: "New session" };
+const newProject = { agents: [], notes: [], useMemory: true };
+function projectPath(p, backend) {
+  if (backend !== "wsl") return p;
+  if (/^[a-z]:\\/i.test(p)) return "/mnt/" + p[0].toLowerCase() + p.slice(2).replaceAll("\\", "/");
+  return p.replace(/^\\\\(?:wsl\$|wsl\.localhost)\\[^\\]+/i, "").replaceAll("\\", "/");
+}
+function App() {
+  const [prefs, setPrefs] = useSaved("prefs", defaults),
+    [backend, setBackend] = useSaved("backend", "native"),
+    [pins, setPins] = useSaved("pins", []),
+    [archived, setArchived] = useSaved("archived", []),
+    [templates, setTemplates] = useSaved("templates", []);
+  const [system, setSystem] = useState({}),
+    [info, setInfo] = useState(),
+    [connection, setConnection] = useState("starting"),
+    [problem, setProblem] = useState("");
+  const [history, setHistory] = useState([]),
+    [baseSession,setCurrent]=useState(empty),
+    [project, setProject] = useState(newProject),
+    [cwd, setCwd] = useState(""),
+    [selected, setSelected] = useState(""),
+    [mode, setMode] = useState(prefs.mode),
+    [level, setLevel] = useState(prefs.level);
+  const [sidebar, setSidebar] = useState(true),
+    [tab, setTab] = useState(""),
+    [modal, setModal] = useState(null),
+    [powerAction, setPowerAction] = useState(''),
+    [toast, setToast] = useState(""),
+    [error, setError] = useState(""),
+    [focused, setFocused] = useState(false),
+    [showArchived, setShowArchived] = useState(false),
+    [filter, setFilter] = useState(false);
+  const [slashIndex, highlight] = useState(0);
+  const [text, setText] = useState(""),
+    [files, setFiles] = useState([]),
+    [dock,setDock]=useState(''),[terminal,setTerminal]=useState(null),[browserUrl,setBrowserUrl]=useState(''),[access,setAccess]=useState({}),[team,setTeam]=useState(''),
+    [approvals, setApprovals] = useState([]),
+    [loginTask,setLoginTask]=useState(''),
+    [auth, setAuth] = useState(),
+    [login, setLogin] = useState(false),
+    [find, setFind] = useState(null),
+    [atBottom, setAtBottom] = useState(true),
+    [flash, setFlash] = useState(0),
+    [memCount, setMemCount] = useState(0);
+  const input = useRef(),
+    fileInput = useRef(),
+    scroll = useRef(),
+    timer = useRef(),
+    follow=useRef(true),
+    requestId = useRef(0),
+    draftId = useRef("");
+  const change = (patch) => setPrefs({ ...prefs, ...patch });
+  const model = info?.models.find((m) => m.key === selected),
+    Mode = modes[mode].icon;
+  const orchestration = team === 'orchestrate';
+  const setOrchestration = enabled => setTeam(enabled ? 'orchestrate' : '');
+  const supervisor = info?.models.find(m => m.key === team && m.key !== selected);
+  const canSupervise = !!model && !model.cli && mode !== 'chat';
+  useEffect(() => {
+    if (team && !orchestration && (!canSupervise || !supervisor)) setTeam('');
+  }, [team, orchestration, canSupervise, supervisor]);
+  function chooseSupervisor() {
+    if (busy) return toastMsg('Wait for the current turn to finish.');
+    if (!canSupervise) return toastMsg('Choose a Pi worker in Plan or Code first.');
+    show('supervisor');
+  }
+  const dark = prefs.theme === "dark" || (prefs.theme === "system" && system.dark);
+  function openDock(kind,url='',cli=''){
+   if(kind==='terminal'&&(!terminal||cli||terminal.cwd!==cwd)){setTerminal({cwd,stamp:Date.now()});setLoginTask(cli);}
+   if(kind==='browser'&&url)setBrowserUrl(url);
+   setTab('');setDock(kind);
+  }
+  const toastMsg = useCallback((msg) => {
+    setToast(msg);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(""), 3600);
+  }, []);
+  const fail = (e) => toastMsg(clean(e));
+  const close = () => {
+    if (login) api("loginAnswer", {});
+    setModal(null);
+  };
+  const show = (type, params = {}) => setModal({ type, ...params });
+  const update = (patch) => {
+    const next = { ...project, ...patch };
+    setProject(next);
+    persist("project:" + backend + ":" + cwd, next);
+  };
+  const putCard = (item) => {
+    const { rows, usage, ...entry } = item;
+    if (rows) {
+      const last = rows.at(-1);
+      entry.provider = rows.findLast((r) => r.role === "assistant" && r.provider)?.provider || entry.provider || "";
+      entry.stalled =
+        last && (last.role === "user" || last.role === "toolResult")
+          ? { waiting: true }
+          : last?.role === "assistant" && last.error
+            ? { error: last.error }
+            : null;
+    }
+    setHistory((prev) => [entry, ...prev.filter((i) => i.id !== item.id)]);
+  };
+  const jobs=useJobs({setCurrent,putCard,toastMsg,setError,notify:prefs.notify,draftId,backend,persist});
+  const active=jobs.active,busy=!!active,current=active?.snapshot||baseSession,status=active?.status,stream=active?.stream||'',reviews=active?.reviews||{},tools=active?.tools||[],queue=active?.queue?.prompt||'',stop=()=>jobs.stop();
+  // Supergoal rounds reuse the normal run path with explicit options; see ui/supergoals.jsx.
+  async function runRound(goal, prompt, key, canLaunch) {
+    const chosen = info?.models.find((m) => m.key === key);
+    if (!chosen) return { error: "Model " + key + " is not connected" };
+    let base = { rows: [], title: goal.goal.slice(0, 90) };
+    if (goal.id) {
+      try {
+        base = await api("load", { id: goal.id });
+      } catch (e) {
+        return { error: e.message };
+      }
+    }
+    if (!canLaunch()) return { cancelled: true };
+    const proj = read("project:" + backend + ":" + goal.cwd, newProject);
+    const effort = effortFor(chosen, goal.level, goal.goal, base.rows);
+    const opts = {
+      id: goal.id,
+      cwd: goal.cwd,
+      mode: goal.mode || "code",
+      model: key,
+      level: effort,
+      ask: prefs.ask === true,
+      orchestration: !!goal.orchestration && !chosen.cli,
+      supervisor: !chosen.cli && goal.supervisor !== key ? goal.supervisor : undefined,
+      agents: proj.agents,
+      prompt,
+      images: [],
+      web: prefs.web !== false,
+      google: access.google,
+      window: !!access.window,
+      browser: false,
+      autoMemory: proj.useMemory,
+      memory: proj.useMemory ? proj.notes.join("\n\n") : "",
+      instructions: prefs.instructions,
+      compact: false,
+    };
+    // Shown live only when you are already looking at that session and nothing else runs.
+    const foreground = !jobs.active && (goal.id ? current.id === goal.id : goal.round === 1 && !current.id && !current.rows.length && goal.cwd === cwd && !goal.resumeAt);
+    return jobs.launch(base, opts, null, { background: !foreground, tag: goal.key });
+  }
+  const supergoals = useSupergoals({
+    backend,
+    ready: connection === "ready" && !!info,
+    runRound,
+    notify: (title, body) => api("notify", { title, body, always: true }).catch(() => {}),
+  });
+  const stopGoal = (g) => {
+    const j = jobs.all.find((x) => x.tag === g.key);
+    if (j) jobs.stop(j);
+  };
+  const openGoal = (g) => {
+    const j = jobs.all.find((x) => x.tag === g.key);
+    if (j) {
+      resetView(j.snapshot, j.opts.cwd);
+      jobs.focus(j);
+      setSelected(j.opts.model); setLevel(j.opts.level); setMode(j.opts.mode);
+      setTeam(j.opts.supervisor || (j.opts.orchestration ? 'orchestrate' : ''));
+    } else if (g.id) open({ id: g.id });
+  };
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setClock(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+  const welcome=!busy&&!current.rows.length;
+  renderBase.cwd = current.cwd || cwd;
+  useEffect(() => {
+    // Chat links: messages from the renderer pieces that live outside React state.
+    const onToast = (e) => toastMsg(String(e.detail));
+    const onBrowse = (e) => {
+      const url = String(e.detail);
+      openDock("browser", url.startsWith("file:") ? url.replace(/#.*$/, "") + "#" + Date.now().toString(36) : url);
+    };
+    addEventListener("pi:toast", onToast);
+    addEventListener("pi:browse", onBrowse);
+    return () => {
+      removeEventListener("pi:toast", onToast);
+      removeEventListener("pi:browse", onBrowse);
+    };
+  }, [toastMsg]);
+  const slash =
+    !busy && /^\/\w*$/.test(text)
+      ? shortcuts.filter(([cmd]) => cmd.startsWith(text) && (cmd !== "/compact" || current.id))
+      : [];
+  function chooseShortcut([cmd, , dialog]) {
+    updateDraft("");
+    if (dialog) show(dialog);
+    else if (cmd === "/continue") resume();
+    else if(cmd==='/terminal'||cmd==='/browser')openDock(cmd.slice(1));
+    else if (cmd === '/memory' || cmd === '/team') setTab(cmd === "/team" ? "Agents" : "Memory");
+    else setMode(cmd.slice(1));
+  }
+  function updateDraft(value) {
+    highlight(0);
+    setText(value);
+    if (prefs.drafts && draftId.current) persist(draftId.current, value || undefined);
+  }
+  function loadDraft(item, where, engine) {
+    draftId.current = `draft:${engine}:${item.id || where}`;
+    setText(prefs.drafts ? read(draftId.current, "") : "");
+  }
+  function resetView(item, where, engine = backend) {
+    setCwd(where);
+    setCurrent(item);
+    setProject(read("project:" + engine + ":" + where, newProject));
+    loadDraft(item, where, engine);
+    setFiles([]);
+    setError("");
+    setFind(null);
+    jobs.focus(null);setOrchestration(false);
+    follow.current = true;
+    setAtBottom(true);
+    persist("cwd:" + engine, where);
+    setTimeout(() => input.current?.focus(), 50);
+  }
+  async function reload() {
+    try {
+      setHistory(await api("list"));
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function connect(engine) {
+    if(jobs.all.length||login||supergoals.goals.some(g=>g.state==='running')){toastMsg('Stop running sessions before switching engines');return;}
+    setDock('');setTerminal(null);setAccess({});
+    setBackend(engine);
+    setConnection("starting");
+    setProblem("");
+    setHistory([]);
+    setInfo(null);
+    setTab("");
+    setModal(null);
+    try {
+      const data = await api("connect", { backend: engine });
+      setInfo(data);
+      const target = read("model:" + engine, data.preferred);
+      const hasModel = (key) => data.models.some((m) => m.key === key);
+      // Never redirect a saved local-only selection to a hosted provider.
+      setSelected(
+        hasModel(target)
+          ? target
+          : target?.startsWith("desktop-")
+            ? ""
+            : [data.preferred, "openai/gpt-6.3-astra"].find(hasModel) || data.models[0]?.key || "",
+      );
+      const folder = read("cwd:" + engine, data.base);
+      const where =
+        folder === data.base ? folder : await api("folder", { cwd: folder }).catch(() => data.base);
+      resetView(empty, where, engine);
+      setConnection("ready");
+      reload();
+      if (data.warning) toastMsg(data.warning);
+    } catch (e) {
+      setProblem(clean(e));
+      setConnection("error");
+    }
+  }
+  function selectModel(key) {
+    if(active){active.nextModel=key;if(active.queue){active.queue.opts={...active.queue.opts,model:key,supervisor:!info.models.find(m=>m.key===key)?.cli && key!==supervisor?.key ? supervisor?.key : undefined,orchestration:!info.models.find(m=>m.key===key)?.cli&&orchestration};}toastMsg('Model changed for the next message. The running turn keeps its model.');}
+    if(info.models.find(m=>m.key===key)?.cli)setOrchestration(false);
+    setSelected(key);
+    persist("model:" + backend, key);
+  }
+  function onModels(list, provider) {
+    setInfo((prev) => ({ ...prev, models: list }));
+    const choices = list.filter((m) => m.provider === provider);
+    if (!choices.length) {
+      toastMsg("No models found for that provider. Check your Pi configuration.");
+      return;
+    }
+    selectModel((choices.find((m) => m.id === "gpt-6.3-astra") || choices[0]).key);
+    show("models");
+  }
+  async function signIn() {
+    setAuth({});
+    setLogin(true);
+    try {
+      onModels(await api("signIn"), "openai");
+    } finally {
+      setLogin(false);
+    }
+  }
+  useEffect(() => {
+    const off=window.desktop.listen(({event,data,runId})=>{
+      switch (event) {
+        case "theme":
+          setSystem((prev) => ({ ...prev, dark: data }));
+          break;
+        case 'approve':
+          setApprovals(prev=>[...prev,{...data,runId}]);
+          break;
+        case "answered":
+          setApprovals((prev) => prev.filter((a) => a.id !== data));
+          break;
+        case "offline":
+          setConnection("error");
+          setProblem(data);
+          setModal(null);
+          break;
+        case "auth":
+          setAuth((prev) => ({ ...prev, ...data }));
+          if (data.type === "auth_url") api("link", { url: data.url }).catch(fail);
+          break;
+      }
+    });
+    const storageFull = () => toastMsg("Local storage is full. Changes may not persist.");
+    window.addEventListener("storagefull", storageFull);
+    api("system").then((sys) => {
+      setSystem(sys);
+      connect(sys.windows ? backend : "native");
+    });
+    return () => {
+      off();
+      window.removeEventListener("storagefull", storageFull);
+    };
+  }, []);
+  useEffect(() => {
+    if (!prefs.drafts) {
+      for (const k of Object.keys(localStorage)) if (k.startsWith("pi:draft:")) localStorage.removeItem(k);
+    }
+  }, [prefs.drafts]);
+  useEffect(() => {
+    document.documentElement.dataset.theme=dark?'dark':'light';
+    document.documentElement.dataset.palette=prefs.palette||'aurora';
+    document.documentElement.style.setProperty('--ui',prefs.font||'Manrope');
+    api("theme", { dark: !!dark });
+  }, [dark,prefs.font,prefs.palette]);
+  useEffect(() => {
+    api("zoom", { value: prefs.zoom });
+  }, [prefs.zoom]);
+  useLayoutEffect(() => {
+    const s = scroll.current;
+    if (follow.current && s) s.scrollTop = s.scrollHeight;
+  }, [current, stream, busy, tools, status, tab, prefs.wideChat]);
+  useLayoutEffect(() => {
+    const view = scroll.current;
+    if (!view) return;
+    const resize = new ResizeObserver(() => { if (follow.current) view.scrollTop = view.scrollHeight; });
+    resize.observe(view);
+    return () => resize.disconnect();
+  }, [welcome, connection]);
+  useEffect(() => {
+    if (connection !== "ready" || !cwd) return;
+    api("memory", { cwd }).then(
+      (list) => setMemCount(list.length),
+      () => setMemCount(0),
+    );
+  }, [cwd, connection, jobs.all.length]);
+  const fresh = (where = cwd) => {
+    requestId.current++;
+    setMode(prefs.mode);
+    setLevel(prefs.level);
+    resetView(empty, where);
+    setShowArchived(false);
+  };
+  async function open(item) {
+    const token=++requestId.current;
+    const live=jobs.lookup(item.id);
+    if(live){resetView(live.snapshot,live.opts.cwd);jobs.focus(live);setMode(live.opts.mode);setSelected(live.nextModel||live.opts.model);setLevel(live.opts.level);setTeam(live.opts.supervisor || (live.opts.orchestration ? 'orchestrate' : ''));return;}
+    try {
+      const loaded = await api("load", { id: item.id });
+      if(token!==requestId.current)return;
+      resetView(loaded, loaded.cwd);
+      if (info.models.some((m) => m.key === loaded.model)) setSelected(loaded.model);
+      else if (loaded.model) {
+        setSelected("");
+        toastMsg("Previous model unavailable. Choose a model before sending.");
+      }
+      setLevel(prefs.level === 'auto' ? 'auto' : loaded.level || prefs.level);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function fork(entry) {
+    if (!current.id || busy) return;
+    try {
+      const next = await api("fork", { id: current.id, entry });
+      putCard(next);
+      resetView(next, next.cwd);
+      toastMsg("Branch created · original unchanged");
+    } catch (e) {
+      fail(e);
+    }
+  }
+  function compose(value, nextMode) {
+    if (nextMode) setMode(nextMode);
+    updateDraft(text ? text + "\n\n" + value : value);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(9999999, 9999999);
+    });
+  }
+  function editNote(index, initial = "") {
+    show("edit", {
+      title: index === undefined ? "New project memory" : "Edit project memory",
+      value: project.notes[index] || initial,
+      multi: true,
+      limit: 12000,
+      save: (v) => {
+        const notes = project.notes.slice();
+        notes[index ?? notes.length] = v;
+        if (notes.join("\n\n").length > 12000) throw Error("Project memory exceeds 12,000 characters.");
+        update({ notes });
+        setTab("Memory");
+      },
+    });
+  }
+  function rename(item) {
+    show("edit", {
+      title: "Rename session",
+      value: item.title,
+      save: async (title) => {
+        await api("rename", { id: item.id, title });
+        setHistory((h) => h.map((it) => (it.id === item.id ? { ...it, title } : it)));
+        if (current.id === item.id) setCurrent((c) => ({ ...c, title }));
+      },
+    });
+  }
+  function archive(item) {
+    setArchived(
+      archived.includes(item.id) ? archived.filter((id) => id !== item.id) : [item.id, ...archived],
+    );
+    if (item.id === current.id) fresh();
+  }
+  function pin(item) {
+    setPins(pins.includes(item.id) ? pins.filter((id) => id !== item.id) : [item.id, ...pins]);
+  }
+  async function exportChat() {
+    const markdown = [
+      "# " + current.title,
+      ...current.rows
+        .filter((r) => ["user", "assistant"].includes(r.role) && r.body)
+        .map((r) => `## ${r.role === "user" ? "You" : r.model || "Assistant"}\n\n${r.body}`),
+    ].join("\n\n");
+    try {
+      if (await api("export", { markdown })) toastMsg("Markdown exported");
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function chooseFolder(p) {
+    const path = projectPath(p, backend);
+    const canonical = await api("folder", { cwd: path });
+    fresh(canonical);
+    setFilter(true);
+  }
+  async function pickFolder() {
+    try {
+      const p = await api("pick");
+      if (p) {
+        await chooseFolder(p);
+        close();
+      }
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function attach(list) {
+    try {
+      const added = [];
+      for (const file of list) {
+        if (files.length + added.length >= 12) throw Error('Attach up to 12 files per message');
+        if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+          if (file.size > 5 * 1024 * 1024) throw Error("Image limit is 5 MiB");
+          const data = await new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result.split(",")[1]);
+            r.onerror = reject;
+            r.readAsDataURL(file);
+          });
+          added.push({ name: file.name, image: { type: "image", mimeType: file.type, data } });
+        } else {
+          if (file.size > 200000) throw Error("Text file limit is 200 KB");
+          const body = await file.text();
+          if (body.includes("\0") || body.includes("�")) throw Error("Attach UTF-8 text or an image");
+          added.push({ name: file.name, body });
+        }
+      }
+      setFiles(prev => [...prev, ...added]);
+    } catch (e) {
+      fail(e);
+    }
+  }
+  async function send({ compact = false, queued, using, session, where } = {}) {
+    if (!queued && !compact && /^\/supergoal(\s|$)/i.test(text.trim())) {
+      show("supergoal", { goal: text.trim().replace(/^\/supergoal\s*/i, "") });
+      return;
+    }
+    const base = session || current,
+      dir = where || cwd,
+      proj = where && where !== cwd ? read("project:" + backend + ":" + where, newProject) : project;
+    const chosen = using ? info.models.find((m) => m.key === using) : model;
+    const attached = queued ? [] : files;
+    if (busy && (compact || queue || attached.length || !(queued || text).trim())) return;
+    if (!chosen) {
+      show(info.models.length ? "models" : "settings");
+      return;
+    }
+    if (compact && chosen.cli) {
+      toastMsg("Compaction needs a Pi model. Subscription CLIs keep their own context.");
+      return;
+    }
+    const message = queued || text;
+    if (!compact && !message.trim() && !attached.length) return;
+    const images = compact ? [] : attached.filter((f) => f.image).map((f) => f.image);
+    if (attached.length > 12 || images.reduce((n,i) => n + i.data.length, 0) > 20000000)
+      return toastMsg('Limit: 12 files and 15 MB of images per message. Remove some or send in batches.');
+    if (images.length && !chosen.vision) {
+      toastMsg(chosen.cli ? "Save the image in the project and mention its path — CLI models read files." : "Choose a vision model or remove the image.");
+      return;
+    }
+    const prompt = [
+      message.trim() || "Please examine the attached files.",
+      ...attached
+        .filter((f) => !f.image)
+        .map((f) => `--- Attached file: ${f.name} ---\n${f.body}\n--- End attachment ---`),
+    ].join("\n\n");
+    if (!compact && prompt.length > 350000) {
+      toastMsg("Attachments and message exceed 350,000 characters.");
+      return;
+    }
+    const effort = effortFor(chosen, level, message, base.rows, attached.length);
+    const opts = {
+      id: base.id,
+      cwd: dir,
+      mode,
+      model: chosen.key,
+      level: effort,
+      ask: prefs.ask === true,
+      orchestration: !where && orchestration && !chosen.cli,
+      supervisor: !where && !compact && canSupervise && !chosen.cli && chosen.key !== supervisor?.key ? supervisor?.key : undefined,
+      agents: proj.agents,
+      prompt,
+      images,
+      web: prefs.web !== false,
+      google: access.google,
+      window: !!access.window,
+      browser: access.browser && dock === "browser",
+      autoMemory: proj.useMemory,
+      memory: proj.useMemory ? proj.notes.join("\n\n") : "",
+      instructions: prefs.instructions,
+      compact,
+    };
+    if (busy) {
+      jobs.enqueue(prompt, opts);
+      if (!queued) updateDraft("");
+      return;
+    }
+    requestId.current++;follow.current=true;setFind(null);setError('');
+    if (!compact && !queued) {
+      updateDraft("");
+      setFiles([]);
+    }
+    setFlash((n) => n + 1);
+    jobs.launch(base, opts, () => {
+      if (!compact && !queued) {
+        setText((prev) => (prev ? message + "\n" + prev : message));
+        setFiles(attached);
+      }
+    });
+  }
+  const claudeChoice =
+    info?.models.find((m) => m.key === "claude-code/opus") || info?.models.find((m) => m.provider === "claude-code");
+  const geminiChoice =
+    info?.models.find((m) => m.key === "antigravity/gemini-4-neon-high") ||
+    info?.models.find((m) => m.provider === "antigravity" && /gemini/i.test(m.id));
+  const lastRow = current.rows.at(-1);
+  const interrupted =
+    !busy &&
+    !!current.id &&
+    !!lastRow &&
+    (lastRow.role === "user" || lastRow.role === "toolResult" || (lastRow.role === "assistant" && !!lastRow.error));
+  function resume(using) {
+    if (busy) return;
+    if (!current.id) {
+      toastMsg("Open a session to continue it.");
+      return;
+    }
+    if (using) selectModel(using);
+    send({ queued: continuePrompt(lastRow?.role === "assistant" ? lastRow.error : ""), using: using || selected });
+  }
+  async function continueSession(item, using) {
+    try {
+      const loaded = await api("load", { id: item.id });
+      resetView(loaded, loaded.cwd);
+      const key = using || (info.models.some((m) => m.key === loaded.model) ? loaded.model : selected);
+      if (key) selectModel(key);
+      const last = loaded.rows.at(-1);
+      send({
+        queued: continuePrompt(last?.role === "assistant" ? last.error : ""),
+        using: key,
+        session: loaded,
+        where: loaded.cwd,
+      });
+    } catch (e) {
+      fail(e);
+    }
+  }
+  const continueBar = interrupted && (
+    <div className="resumeBar">
+      <span>
+        <b>{lastRow.error ? "The last turn didn’t finish" : "Waiting for a reply"}</b>
+        {lastRow.error ? lastRow.error.slice(0, 160) : "Pick up from the last message with any model."}
+      </span>
+      {model && (
+        <button className="primary" onClick={() => resume()}>
+          <RotateCcw /> Continue
+        </button>
+      )}
+      {claudeChoice && claudeChoice.key !== selected && (
+        <button className="vendorBtn claude" onClick={() => resume(claudeChoice.key)} title={claudeChoice.name}>
+          Continue with Claude
+        </button>
+      )}
+      {geminiChoice && geminiChoice.key !== selected && (
+        <button className="vendorBtn gemini" onClick={() => resume(geminiChoice.key)} title={geminiChoice.name}>
+          Continue with Gemini
+        </button>
+      )}
+    </div>
+  );
+  function commandItems() {
+    return [
+      ["New session", Plus, () => fresh(), "Ctrl N"],
+      ["Switch project", FolderOpen, () => show("folders")],
+      ["Change model", Cpu, () => show("models")],
+      ["Change permissions", ShieldCheck, () => show("mode")],
+      ["Prompt library", Library, () => show("library")],
+      ["Team and agents", Users, () => setTab("Agents")],
+      ["Project memory", Brain, () => setTab("Memory")],
+      ["View changes", GitCompare, () => setTab("Changes")],
+      ["Settings", Settings2, () => show("settings"), "Ctrl ,"],
+      ["Toggle sidebar", PanelLeft, () => setSidebar(!sidebar), "Ctrl B"],
+      ["Keyboard shortcuts", Keyboard, () => show("keys")],
+      ...(current.id
+        ? [
+            ["Rename session", Pencil, () => rename(current)],
+            ["Branch session", GitFork, () => fork()],
+            ["Export Markdown", FileDown, exportChat],
+            ["Compact conversation · makes a model call", Layers3, () => show("compact")],
+          ]
+        : []),
+    ].map(([label, icon, action, hint]) => ({ label, icon, action, hint }));
+  }
+  useEffect(() => {
+    const key = (e) => {
+      if(e.target.closest?.('.xterm')&&!((e.ctrlKey||e.metaKey)&&['`',','].includes(e.key)))return;
+      if (document.querySelector('.imageViewer[open]')) return;
+      if (e.key === "Escape" && !modal && !approvals.length) {
+        if (slash.length) updateDraft("");
+        else if (find !== null) setFind(null);
+        else if (busy) stop();
+        else if (tab) setTab("");
+        else input.current?.focus();
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || modal || approvals.length || connection !== "ready") return;
+      const fn = {
+        k:()=>show('search'),
+        '`':()=>dock==='terminal'?setDock(''):openDock('terminal'),
+        n: () => fresh(),
+        b: () => setSidebar(!sidebar),
+        ',':()=>show('settings'),
+        f: () => !welcome && setFind(""),
+        "/": () => show("keys"),
+        l: () => input.current?.focus(),
+        o:()=>show('folders'),
+        m:()=>show('models'),
+      }[e.key.toLowerCase()];
+      if (fn) {
+        e.preventDefault();
+        fn();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  const runningModel = info?.models.find(m => m.key === active?.opts.model) || model;
+  // Let local inference use the shared GPU instead of redrawing two WebGL layers.
+  const reduceForLocal = prefs.reduce || jobs.all.some(j => j.opts?.model?.startsWith('swift/'));
+  const usage = contextUsage(current, runningModel, busy);
+  const totals = current.rows.reduce(
+    (s,r)=>({tokens:s.tokens+(r.tokens||0),cost:s.cost+(r.cost||0),input:s.input+(r.meter?.input||0),hit:s.hit+(r.meter?.cacheRead||0),write:s.write+(r.meter?.cacheWrite||0),output:s.output+(r.meter?.output||0)}),
+    {tokens:0,cost:0,input:0,hit:0,write:0,output:0},
+  );
+  const scrolled = (e) => {
+    const el = e.currentTarget;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 75;
+    setAtBottom(follow.current);
+  };
+  const filtered = history.filter(
+    (item) => archived.includes(item.id) === showArchived && (!filter || item.cwd === cwd),
+  );
+  const recent = filtered.filter((item) => !pins.includes(item.id)),
+    pinned = filtered.filter((item) => pins.includes(item.id));
+  function sessionRow(item) {
+    return (
+      <div key={item.id} className={"session " + (current.id === item.id ? "selected" : "")}>
+        <button onClick={() => open(item)} title={item.title + "\n" + item.cwd}>
+          <i className={"vdot " + vendor(item.provider)} />
+          <span className="ellipsis">{item.title}</span>
+          {item.stalled ? (
+            <small className="stall">{item.stalled.error ? "stopped" : "waiting"}</small>
+          ) : (
+            <small>{relative(item.modified)}</small>
+          )}
+        </button>
+        <IconButton
+          disabled={!!jobs.lookup(item.id)}
+          label={'Options for '+item.title}
+          onClick={() => show("session", { item })}
+        >
+          <Ellipsis />
+        </IconButton>
+      </div>
+    );
+  }
+  const activeLevel = model?.reasoning && level === 'auto' ? 'auto' : effortFor(model, level);
+  function dialog() {
+    if (!modal) return null;
+    const item = modal.item || current;
+    const pick = (title, items, placeholder, selected) => (
+      <Picker
+        key={modal.type}
+        title={title}
+        searchHistory={modal.type === "search"}
+        items={items}
+        placeholder={placeholder}
+        selected={selected}
+        close={close}
+      />
+    );
+    switch (modal.type) {
+      case "edit":
+        return <EditDialog config={modal} close={close} />;
+      case "keys":
+        return (
+          <Dialog title="Keyboard shortcuts" close={close}>
+            {Object.entries({
+              "Search and commands": "Ctrl K",
+              "New session": "Ctrl N",
+              "Choose folder": "Ctrl O",
+              "Choose model": "Ctrl M",
+              'Toggle sidebar': 'Ctrl B','Terminal':'Ctrl `',
+              "Find messages": "Ctrl F",
+              "Focus composer": "Ctrl L",
+              Settings: "Ctrl ,",
+              "Send or queue": "Enter",
+              "New line": "Shift Enter",
+              "Stop or dismiss": "Esc",
+              Shortcuts: "Ctrl /",
+            }).map(([l, k]) => (
+              <div key={k} className="stat">
+                <span>{l}</span>
+                <kbd>{k}</kbd>
+              </div>
+            ))}
+          </Dialog>
+        );
+      case "search":
+        return pick(
+          "Search & commands",
+          [
+            ...commandItems(),
+            ...history.map((s) => ({
+              id: s.id,
+              label: s.title,
+              sub: s.cwd,
+              icon: MessageSquare,
+              hint: relative(s.modified),
+              action: () => open(s),
+            })),
+          ],
+          "Search sessions, folders and actions…",
+        );
+      case 'supervisor':
+        return pick('Supervisor · choose a stronger model', [
+          ...(supervisor ? [{ label: 'Turn off Supervisor', icon: Brain, action: () => setTeam('') }] : []),
+          ...info.models.filter(m => m.key !== selected).map(m => ({
+            id: m.key, label: pretty(m), icon: m.cli ? Sparkles : Brain,
+            sub: m.cli
+              ? `${m.provider === 'claude-code' ? 'Claude plan via Claude Code' : 'Google AI plan via Antigravity'} · receives chat, notes & tool output on request`
+              : `${m.provider} · receives chat, notes & tool output on request`,
+            keywords: `${m.key} ${m.provider}${m.cli ? ' subscription claude gemini' : ''}`,
+            action: () => { setTeam(m.key); toastMsg(`Supervisor: ${pretty(m)} · advice only`); },
+          })),
+          { label: 'Connect another model', sub: 'Choose any connected Pi or subscription CLI model different from the worker.', icon: Plus, action: () => show('settings') },
+        ], 'Search models · text context only', supervisor?.key);
+      case 'vision':
+      case "models":
+        return pick(
+          modal.type === 'vision' ? 'Choose a vision model' : 'Choose model',
+          [
+            {
+              label: "Connect a model",
+              sub: "ChatGPT, API key or local server",
+              icon: Plus,
+              action: () => show("settings"),
+            },
+            ...info.models.filter(m => modal.type !== 'vision' || m.vision).map((m) => ({
+              id: m.key,
+              label: pretty(m),
+              sub: m.cli
+                ? `${m.provider === "claude-code" ? "Claude plan via Claude Code" : "Google AI plan via Antigravity"} · ${number(m.window)} context · continues any session`
+                : `${m.provider} · ${number(m.window)} context${m.vision ? " · vision" : ""}`,
+              keywords: m.id + " " + m.provider + (m.cli ? " subscription claude gemini" : ""),
+              icon: m.cli ? Sparkles : Cpu,
+              action: () => selectModel(m.key),
+            })),
+          ],
+          "Search models and providers…",
+          selected,
+        );
+      case "mode":
+        return pick(
+          "Permission mode",
+          Object.entries(modes).map(([id, m]) => ({
+            id,
+            label: m.name,
+            sub: m.sub,
+            icon: m.icon,
+            action: () => {
+              setMode(id);
+              change({ mode: id });
+            },
+          })),
+          null,
+          mode,
+        );
+      case "level":
+        return pick(
+          "Reasoning effort",
+          ['auto', ...model.levels].map((v) => ({
+            label: v === 'auto' ? 'Auto · adapt to task and recent failures' : model.id === 'qwen4-gufo' && v === 'minimal' ? 'Minimal · Low thinking, greedy decoding' : v[0].toUpperCase() + v.slice(1),
+            icon: Brain,
+            id: v,
+            action: () => {
+              setLevel(v);
+              change({ level: v });
+            },
+          })),
+          null,
+          activeLevel,
+        );
+      case "supergoal":
+        return (
+          <SupergoalDialog
+            initial={modal.goal ?? text.trim()}
+            effort={level} supervisor={supervisor?.key}
+            occupied={supergoals.goals.some(g => g.id && g.id === current.id && g.state !== 'done')}
+            models={info.models}
+            selected={selected}
+            orchestration={orchestration}
+            agents={project.agents}
+            ask={prefs.ask === true}
+            cwd={current.cwd || cwd}
+            session={current.id ? { id: current.id, title: current.title, cwd: current.cwd } : null}
+            close={close}
+            start={(config) => {
+              supergoals.start(config);
+              if (modal.goal != null || text.trim() === config.goal) updateDraft("");
+              toastMsg("Supergoal started · " + config.goal.slice(0, 50));
+            }}
+          />
+        );
+      case "folders":
+        return pick(
+          "Switch project",
+          [
+            { label: "Choose folder…", icon: FolderOpen, action: pickFolder, hint: "Browse" },
+            {
+              label: "Enter a folder path",
+              sub: backend === "wsl" ? "Use a Linux path such as /home/user/code" : "Use an absolute path",
+              icon: TerminalSquare,
+              action: () =>
+                show("edit", { title: "Open project", limit: 1024, value: cwd, save: chooseFolder }),
+            },
+            ...[...new Set([cwd, info.base, ...history.map((i) => i.cwd)])].map((p) => ({
+              id: p,
+              label: baseName(p),
+              sub: p,
+              icon: Folder,
+              action: () => chooseFolder(p).catch(fail),
+            })),
+          ],
+          "Search projects…",
+          cwd,
+        );
+      case "session":
+        return pick(item.title, [
+          { label: "Rename", icon: Pencil, action: () => rename(item) },
+          { label: pins.includes(item.id) ? "Unpin" : "Pin session", icon: Pin, action: () => pin(item) },
+          {
+            label: archived.includes(item.id) ? "Restore session" : "Archive session",
+            icon: Archive,
+            action: () => archive(item),
+          },
+          ...(item.id === current.id
+            ? [
+                { label: "Branch session", icon: GitFork, action: () => fork() },
+                { label: "Export Markdown", icon: FileDown, action: exportChat },
+                { label: "Compact context", icon: Layers3, action: () => show("compact") },
+              ]
+            : []),
+        ]);
+      case "compact":
+        return (
+          <Dialog title="Compact conversation?" close={close}>
+            <p>
+              Pi will use the selected model to summarize older messages. This makes a model request. The
+              original session history stays on disk.
+            </p>
+            <button
+              className="primary"
+              onClick={() => {
+                close();
+                send({ compact: true });
+              }}
+            >
+              Compact context
+            </button>
+          </Dialog>
+        );
+      case "library":
+        return (
+          <Dialog title="Prompt library" close={close} wide>
+            <button
+              className="secondary"
+              onClick={() =>
+                show("edit", {
+                  title: "Save a prompt",
+                  multi: true,
+                  value: text,
+                  limit: 12000,
+                  save: (v) => setTemplates([v, ...templates]),
+                })
+              }
+            >
+              <Plus /> Save prompt
+            </button>
+            <div className="options">
+              {[
+                ...templates.map((text) => ({
+                  text,
+                  title: text.split("\n")[0].slice(0, 45),
+                  custom: true,
+                  icon: BookOpen,
+                })),
+                ...presets,
+              ].map((p, i) => (
+                <div className="row library" key={i}>
+                  <button
+                    onClick={() => {
+                      close();
+                      compose(p.text, p.mode);
+                    }}
+                  >
+                    <p.icon />
+                    <span className="ellipsis">
+                      {p.title}
+                      <small className="ellipsis">{p.text}</small>
+                    </span>
+                    <ArrowUpRight />
+                  </button>
+                  {p.custom && (
+                    <IconButton
+                      label="Remove template"
+                      onClick={() => setTemplates(templates.filter((_, j) => j !== i))}
+                    >
+                      <Trash2 />
+                    </IconButton>
+                  )}
+                </div>
+              ))}
+            </div>
+          </Dialog>
+        );
+      case "connections":
+        return (
+          <Connections
+            {...{ info, close, access, setAccess, prefs, change, toastMsg }}
+            openTerminal={(cli) => openDock("terminal", "", cli)}
+            attach={(f) => setFiles((prev) => [...prev, f].slice(0, 12))}
+            chooseFolder={(p) => chooseFolder(p).catch(fail)}
+            refreshModels={async () => {
+              const list = await api("models");
+              setInfo((prev) => ({ ...prev, models: list }));
+              toastMsg(list.length + " models available");
+            }}
+          />
+        );
+      case "settings":
+        return (
+          <SettingsView
+            {...{ prefs, change, system, backend, connect, info, close, onModels, auth, signIn, busy, login }}
+            initial={modal.page}
+          />
+        );
+    }
+  }
+  const approval = approvals[0];
+  const instruments = [
+    ["Terminal", TerminalSquare, () => openDock("terminal"), info?.wsl ? "wsl shell" : "shell"],
+    ["Browser", Globe, () => openDock("browser"), "preview · capture"],
+    ["Memory", Brain, () => setTab("Memory"), project.useMemory ? "automatic" : "off"],
+    ["Connections", Blocks, () => show("connections"), "google · lectures · apps"],
+    [
+      "Orchestrate",
+      Workflow,
+      () => {
+        setOrchestration(!orchestration);
+        if (!orchestration && !project.agents.length) setTab("Agents");
+      },
+      orchestration ? "on" : "off",
+    ],
+    ['Supervisor', Brain, chooseSupervisor, supervisor ? pretty(supervisor) : 'off'],
+    ["Search", Search, () => show("search"), "by meaning"],
+  ];
+  if (connection !== "ready")
+    return (
+      <main className="splash">
+        <div className="drag" />
+        <Light reduce={prefs.reduce} dark={dark} live={prefs.live} />
+        {connection === "starting" ? (
+          <div className="busy">Opening {backend === "wsl" ? "WSL" : "local"} workspace…</div>
+        ) : (
+          <>
+            <p className="warning">{problem}</p>
+            <div className="row">
+              <button className="primary" onClick={() => connect(backend)}>
+                Try again
+              </button>
+              {system.windows && (
+                <button className="secondary" onClick={() => connect(backend === "wsl" ? "native" : "wsl")}>
+                  Switch to {backend === "wsl" ? "Windows" : "WSL"}
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </main>
+    );
+  return (
+    <div
+      className={
+        "app " + (prefs.serif ? "serif " : "") + (prefs.reduce ? "reduce " : "") + (tab ? "withPanel" : "")
+      }
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (!modal && !busy) attach([...e.dataTransfer.files]);
+      }}
+    >
+      <Light
+        busy={jobs.all.length > 0}
+        reduce={reduceForLocal}
+        dark={dark}
+        flash={flash}
+        live={prefs.live}
+        source={vendorOf(info.models.find((m) => m.key === active?.opts.model) || model) || "none"}
+      />
+      {sidebar && (
+        <nav className="sidebar" data-glass="58">
+          <header className="drag">
+            <span className="etched ellipsis">{baseName(cwd)}</span>
+            <IconButton label="Hide sidebar · Ctrl+B" onClick={() => setSidebar(false)}>
+              <PanelLeft />
+            </IconButton>
+          </header>
+          <div className="navigation">
+            <button className="new" onClick={() => fresh()}>
+              <Plus />
+              New session <kbd>Ctrl N</kbd>
+            </button>
+            <button onClick={()=>show('search')}>
+              <Search />
+              Search <kbd>Ctrl K</kbd>
+            </button>
+            <button onClick={() => show("library")}>
+              <Library />
+              Prompt library
+            </button>
+            <button onClick={() => setTab(tab === "Memory" ? "" : "Memory")}>
+              <Brain />
+              Memory
+            </button>
+            <button onClick={() => show("connections")}>
+              <Blocks />
+              Connections
+            </button>
+          </div>
+          <div className="history" key={String(showArchived) + filter}>
+            <Activity
+              jobs={jobs.all}
+              viewing={active?.runId}
+              open={j=>open({id:j.runId})}
+              stop={(j) => jobs.stop(j)}
+            />
+            {pinned.length > 0 && (
+              <>
+                <div className="sectionLabel">
+                  <Pin />
+                  Pinned
+                </div>
+                {pinned.map(sessionRow)}
+              </>
+            )}
+            <div className="sectionLabel">
+              {showArchived ? "Archived" : filter ? "This folder" : "Recent sessions"}
+              <div className="grow" />
+              <IconButton
+                label={filter ? "Show all folders" : "Filter to this folder"}
+                onClick={() => setFilter(!filter)}
+              >
+                <Folder className={filter ? "accent" : ""} />
+              </IconButton>
+              <IconButton label="Refresh sessions" onClick={reload}>
+                <RefreshCw />
+              </IconButton>
+            </div>
+            {recent.map(sessionRow)}
+            {!filtered.length && (
+              <div className="noSessions">
+                {showArchived ? "Your archive is empty." : "Your conversations will appear here."}
+              </div>
+            )}
+          </div>
+          <div className="navigation bottom">
+            <button onClick={() => setShowArchived(!showArchived)}>
+              {showArchived ? <ArchiveRestore /> : <Archive />}
+              {showArchived ? "Back to sessions" : "Archive"}
+            </button>
+            <button onClick={()=>show('settings',{page:'Workspace'})}>
+              <Settings />
+              Settings <kbd>Ctrl ,</kbd>
+            </button>
+          </div>
+          <button className="engine" onClick={() => show("settings", { page: "Workspace" })}>
+            <span className="dot" />
+            <span>
+              {info.wsl ? "WSL · " + info.wsl : "Local engine"}
+              <small>v{info.version}</small>
+            </span>
+            <SlidersHorizontal />
+          </button>
+        </nav>
+      )}
+      <main className="main">
+        <header className="top drag">
+          {!sidebar && (
+            <>
+              <IconButton label="Show sidebar" onClick={() => setSidebar(true)}>
+                <PanelLeft />
+              </IconButton>
+              <IconButton label="New session" onClick={() => fresh()}>
+                <Plus />
+              </IconButton>
+            </>
+          )}
+          <button className="folder" title={cwd} onClick={()=>show('folders')}>
+            <FolderOpen />
+            <span className="ellipsis">{baseName(cwd)}</span>
+            <ChevronDown />
+          </button>
+          <span className="divider">/</span>
+          <span className="ellipsis title">{current.title}</span>
+          {current.id && (
+            <IconButton label="Session options" disabled={busy} onClick={() => show("session")}>
+              <Ellipsis />
+            </IconButton>
+          )}
+          <div className="grow" />
+          <button
+            className={"chip warn " + (prefs.ask ? "on" : "")}
+            title={
+              prefs.ask
+                ? "Approvals on: edits, commands and CLI turns ask first. Click for full access."
+                : "Full access: the agent acts without asking. Click to require approvals."
+            }
+            aria-pressed={!!prefs.ask}
+            onClick={()=>{const ask=!prefs.ask;change({ask});api('guard',{ask}).catch(fail);for(const j of jobs.all){if(j.queue)j.queue.opts.ask=ask;}toastMsg(ask?'Approvals on for new tool calls. Already running commands and CLI turns continue.':'Full access · commands and edits run as your user.');}}
+          >
+            <Iris closed={prefs.ask} />
+            <span>{prefs.ask ? "Approvals" : "Full access"}</span>
+          </button>
+          <button
+            className={"chip " + (orchestration ? "on" : "")}
+            disabled={busy || model?.cli}
+            title={
+              model?.cli
+                ? "Orchestration needs a Pi model as lead"
+                : orchestration
+                  ? "Orchestration on: the lead model can delegate reviews and parallel implementations to worker CLIs"
+                  : "Orchestration off"
+            }
+            onClick={() => {
+              setOrchestration(!orchestration);
+              if (!orchestration && !project.agents.length) setTab("Agents");
+            }}
+          >
+            <Workflow />
+            <span>Orchestrate</span><i className="modeLight"/>
+          </button>
+          <button className={'chip ' + (supervisor ? 'on' : '')}
+            disabled={busy || !canSupervise} aria-label="Supervisor" aria-pressed={!!supervisor}
+            title={!canSupervise ? 'Supervisor requires a Pi worker in Plan or Code' : supervisor
+              ? `Supervisor: ${supervisor.key} · change model or turn off`
+              : 'Let the worker ask a stronger model for advice using the current text context'}
+            onClick={chooseSupervisor}>
+            <Brain /><span>Supervisor</span><i className="modeLight"/>
+          </button>
+          <IconButton label="Terminal" onClick={() => (dock === "terminal" ? setDock("") : openDock("terminal"))}>
+            <TerminalSquare className={dock === "terminal" ? "accent" : ""} />
+          </IconButton>
+          <IconButton label="Browser" onClick={() => (dock === "browser" ? setDock("") : openDock("browser"))}>
+            <Globe className={dock === "browser" ? "accent" : ""} />
+          </IconButton>
+          <button
+            className={"teamBtn " + (tab === "Agents" ? "active" : "")}
+            title="Agents and usage"
+            onClick={() => setTab(tab === "Agents" ? "" : "Agents")}
+          >
+            <Users />
+            <span>Agents</span>
+            {project.agents.length > 0 && <b>{project.agents.length}</b>}
+          </button>
+          {!welcome && <IconButton label={prefs.wideChat ? 'Standard conversation width' : 'Widen conversation'} aria-pressed={!!prefs.wideChat} onClick={() => change({wideChat: !prefs.wideChat})}><ChevronsLeftRight /></IconButton>}
+          <IconButton label="Changes and project panel" onClick={() => setTab(tab ? "" : "Changes")}>
+            <PanelRight />
+          </IconButton>
+        </header>
+        <div className="surface">
+          <div className={'work ' + (welcome ? 'welcome' : prefs.wideChat ? 'talk wideChat' : 'talk')}>
+            {find !== null && (
+              <div className="find row">
+                <Search />
+                <input
+                  autoFocus
+                  value={find}
+                  placeholder="Filter this conversation"
+                  onChange={(e) => setFind(e.target.value)}
+                />
+                <IconButton label="Close search" onClick={() => setFind(null)}>
+                  <X />
+                </IconButton>
+              </div>
+            )}
+            {welcome ? (
+              <div className="intro">
+                <Filament dark={dark} still={reduceForLocal} live={prefs.live} workers={orchestration?project.agents.length:0}/>
+                <p className="whisper">
+                  {history.some((s) => s.stalled && !archived.includes(s.id))
+                    ? "Where were we?"
+                    : "What should we make next?"}
+                </p>
+                <div className="meta">
+                  {baseName(cwd)} · {model ? pretty(model).replace(/ · .*/, "") : "no model"} ·{" "}
+                  {prefs.ask ? "approvals on" : "full access"}
+                  {orchestration ? " · orchestrating" : supervisor ? ` · supervisor: ${pretty(supervisor)}` : ""}
+                </div>
+              </div>
+            ) : (
+              <div ref={scroll} className="scroll" onScroll={scrolled}>
+                <div className="thread">
+                  <Transcript
+                    key={current.id || "new"}
+                    rows={current.rows}
+                    {...{ stream, busy, fork, find, status, tools }}
+                    recalled={current.recalled?.length || 0}
+                    live={info.models.find((m) => m.key === active?.opts.model)}
+                    after={continueBar}
+                    note={(v) => editNote(undefined, v)}
+                  />
+                </div>
+              </div>
+            )}
+            <div className="writer" data-lamp="rest">
+              <SupergoalStrip session={current.id} activeKey={active?.tag} goals={supergoals.goals} actions={supergoals} open={openGoal} stopRun={stopGoal} now={clock} />
+              {active&&<RunPulse job={active} model={info.models.find(m=>m.key===active.opts.model)} open={()=>setTab('Agents')}/>}
+              {!welcome && !atBottom && (
+                <button
+                  className="jump"
+                  onClick={() => {
+                    scroll.current.scrollTop = scroll.current.scrollHeight;
+                    follow.current = true;
+                  }}
+                >
+                  <ArrowDown />
+                  Latest
+                </button>
+              )}
+              {error && (
+                <div className="warning">
+                  {error}
+                  <IconButton label="Dismiss" onClick={() => setError("")}>
+                    <X />
+                  </IconButton>
+                </div>
+              )}
+              {queue && (
+                <div className="queue row">
+                  <Clock3 />
+                  <span className="ellipsis">Queued · {queue}</span>
+                  <IconButton
+                    label="Return queued message to draft"
+                    onClick={() => {
+                      compose(queue);
+                      jobs.clearQueue();
+                    }}
+                  >
+                    <X />
+                  </IconButton>
+                </div>
+              )}
+              {slash.length > 0 && focused && (
+                <div className="slash">
+                  {slash.map((item, i) => (
+                    <button
+                      className={i === slashIndex ? "active" : ""}
+                      ref={(el) => {
+                        if (i === slashIndex) el?.scrollIntoView({ block: "nearest" });
+                      }}
+                      key={item[0]}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        chooseShortcut(item);
+                      }}
+                    >
+                      <code>{item[0]}</code>
+                      {item[1]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className={"composer " + (focused ? "focused" : "")} data-glass="84">
+                {flash > 0 && <i key={flash} className="beam" />}
+                {files.length > 0 && (
+                  <div className="files">
+                    {files.some(f => f.image) && <button className="vision" onClick={() => show('vision')}><Image />{files.filter(f => f.image).length} · {model?.vision ? 'Vision' : 'Choose vision model'}</button>}
+                    {files.map((f, i) => (
+                      <button
+                        key={i}
+                        title={'Remove ' + f.name}
+                        onClick={() => setFiles(files.filter((_, j) => i !== j))}
+                      >
+                        {f.image ? <img src={`data:${f.image.mimeType};base64,${f.image.data}`} alt="" /> : <FileText />}
+                        <span className="ellipsis">{f.name}</span>
+                        <X />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <textarea
+                  ref={input}
+                  aria-label="Message"
+                  rows="1"
+                  value={text}
+                  onChange={(e) => updateDraft(e.target.value)}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  placeholder={
+                    busy
+                      ? "Type a follow-up to queue…"
+                      : mode === "chat"
+                        ? "Ask anything…"
+                        : mode === "code"
+                          ? "Describe a change to make…"
+                          : "Explore, plan, or explain…"
+                  }
+                  onPaste={(e) => {
+                    if (e.clipboardData.files.length && !busy) {
+                      e.preventDefault();
+                      attach([...e.clipboardData.files]);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (slash.length && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+                      e.preventDefault();
+                      highlight(
+                        (slashIndex + slash.length + (e.key === "ArrowDown" ? 1 : -1)) % slash.length,
+                      );
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      if (slash.length) chooseShortcut(slash[slashIndex] || slash[0]);
+                      else send();
+                    }
+                    if (e.key === "ArrowUp" && !text && !busy) {
+                      const last = current.rows.findLast((r) => r.role === "user");
+                      if (last) {
+                        e.preventDefault();
+                        updateDraft(last.body);
+                      }
+                    }
+                  }}
+                />
+                <div className="controls">
+                  <input
+                    type="file"
+                    ref={fileInput}
+                    hidden
+                    multiple
+                    onChange={(e) => {
+                      attach([...e.target.files]);
+                      e.target.value = "";
+                    }}
+                  />
+                  <IconButton
+                    label="Attach files or images"
+                    disabled={busy}
+                    onClick={() => fileInput.current.click()}
+                  >
+                    <Paperclip />
+                  </IconButton>
+                  <IconButton label="Supergoal: keep working across rounds and usage limits" onClick={() => show("supergoal")}>
+                    <Target />
+                  </IconButton>
+                  <button
+                    className={"mode " + mode}
+                    title={modes[mode].sub}
+                    onClick={() => show("mode")}
+                  >
+                    <Mode />
+                    {modes[mode].name}
+                    <ChevronDown />
+                  </button>
+                  <div className="grow" />
+                  <button
+                    className="chooseModel"
+                    title={busy?'Choose model for next message':'Choose model · Ctrl+M'}
+                    onClick={() => show(info.models.length ? "models" : "settings")}
+                  >
+                    {model && <i className={"vdot " + vendorOf(model)} />}
+                    <span className="ellipsis">
+                      {!model && info.models.length ? "Choose model" : pretty(model)}
+                    </span>
+                    <ChevronDown />
+                  </button>
+                  {info.wsl && ['swift/swift-local','swift/qwen4-local','swift/qwen4-gufo'].includes(model?.key) && ['load','unload'].map(action => (
+                    <button key={action} className="level capitalize" disabled={!!powerAction || !!busy}
+                      title={action === 'load' ? 'Load this local model into memory' : 'Release this model from memory'}
+                      onClick={async () => {
+                        setPowerAction(action);
+                        try { toastMsg(await api('localPower',{key:model.key,action})); }
+                        catch(e){fail(e);} finally {setPowerAction('');}
+                      }}>{powerAction===action ? (action==='load'?'Loading…':'Unloading…') : action==='load'?'Load':'Unload'}</button>
+                  ))}
+                  {model?.reasoning && (
+                    <button
+                      className="level capitalize"
+                      title={activeLevel === 'auto' ? 'Adaptive reasoning · '+effortFor(model, level, text, current.rows, attached.length)+' for this draft' : 'Reasoning effort: '+activeLevel}
+                      onClick={() => show("level")}
+                    >
+                      <Brain />
+                      <span>{activeLevel}</span>
+                    </button>
+                  )}
+                  {busy && text.trim() && !queue && (
+                    <IconButton label="Queue follow-up" onClick={() => send()}>
+                      <SendHorizontal />
+                    </IconButton>
+                  )}
+                  {busy ? (
+                    <button aria-label="Stop" className="send" onClick={stop}>
+                      <Square size={14} fill="currentColor" />
+                    </button>
+                  ) : (
+                    <button
+                      aria-label={model ? "Send" : "Connect model"}
+                      title={model ? "Send · Enter" : "Connect model"}
+                      className="send"
+                      disabled={!!model && !text.trim() && !files.length}
+                      onClick={() => (slash.length ? chooseShortcut(slash[slashIndex] || slash[0]) : send())}
+                    >
+                      <ArrowUp />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {welcome ? (
+                <>
+                  {!model && (
+                    <div className="setup">
+                      <div>
+                        <strong>Connect a model</strong>
+                        <small>
+                          {info.models.length
+                            ? "Choose Claude, Gemini, GPT or a local model."
+                            : "Sign in to Claude Code or Antigravity, use ChatGPT, an API key, or a local model."}
+                        </small>
+                      </div>
+                      <button className="primary" onClick={() => show("settings")}>
+                        Connect
+                      </button>
+                      {system.windows && backend !== "wsl" && (
+                        <button className="secondary" onClick={() => connect("wsl")}>
+                          Use WSL engine
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <Deck
+                    {...{ info, history, archived, selected, selectModel, open }}
+                    resume={continueSession} choose={()=>show('models')} start={i=>compose(presets[i].text,presets[i].mode)}
+                    memories={memCount}
+                    tools={instruments}
+                  />
+                </>
+              ) : (
+                null
+              )}
+            </div>
+            <Readout
+              usage={usage}
+              totals={totals}
+              model={runningModel}
+              info={info}
+              recalled={current.recalled?.length || 0}
+            />
+
+          </div>
+          {tab && (
+            <Inspector
+              {...{ tab, project, update, cwd, info, model, mode, busy, reviews, compose, totals, editNote }}
+              rows={current.rows} model={runningModel} usage={usage} recalled={current.recalled||[]} chooseFolder={p=>chooseFolder(p).catch(fail)} orchestration={orchestration} setOrchestration={setOrchestration} steps={active?.steps||[]}
+              show={setTab}
+            />
+          )}
+        </div>
+        <Dock
+          kind={dock}
+          setKind={(k) => (k ? openDock(k) : setDock(""))}
+          {...{ terminal, loginTask, browserUrl, setBrowserUrl, cwd, toastMsg }}
+          hidden={!!modal || !!approvals.length}
+          zoom={prefs.zoom}
+          onCapture={(data) =>
+            setFiles((prev) => [
+              ...prev,
+              { name: "browser.jpg", image: { type: "image", mimeType: "image/jpeg", data } },
+            ])
+          }
+        />
+      </main>
+      {dialog()}
+      {approval && (
+        <Dialog
+          key={approval.id}
+          title={
+            approval.tool === 'ask_supervisor' ? 'Ask Supervisor for guidance?'
+              : approval.tool === "consult"
+              ? "Send to reviewers?"
+              : approval.tool === "cli_turn"
+                ? `Let ${approval.args.agent} work in this folder?`
+                : approval.tool === "implement_parallel"
+                  ? "Start parallel implementations?"
+                  : `Allow ${approval.tool}?`
+          }
+          close={() => api("approve", { id: approval.id, allow: false })}
+          wide
+        >
+          <div className="hint">
+            <TriangleAlert />
+            {approval.tool === 'ask_supervisor'
+              ? `Send text from this conversation, project notes, instructions and tool results (including file contents) to ${approval.args.model}? ${approval.args.cli ? 'Uses your CLI plan in read-only advice mode.' : 'This may incur model charges. The supervisor has no tools.'}`
+              : approval.tool === "consult" || approval.tool === "implement_parallel"
+              ? "Vendor CLIs may send project files to their services and consume subscription quota."
+              : approval.tool === "cli_turn"
+                ? "For this turn the CLI can edit files and run commands without asking. Switch the shield off to stop seeing this prompt."
+                : "Check the full operation. Commands can access files and network resources outside this folder."}
+          </div>
+          <p className="mono">{approval.cwd||cwd}</p>
+          <Operation approval={approval} />
+          <footer className="modalFoot">
+            <button
+              className="secondary"
+              data-focus
+              onClick={() => api("approve", { id: approval.id, allow: false })}
+            >
+              Deny
+            </button>
+            <button className="primary" onClick={() => api("approve", { id: approval.id, allow: true })}>
+              Allow once
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {toast && (
+        <button role="status" className="toast" onClick={() => setToast("")}>
+          {toast}
+          <X />
+        </button>
+      )}
+    </div>
+  );
+}
+// Permissions toggle drawn as an iris diaphragm: open = full access, stopped down = approvals.
+function Iris({ closed }) {
+  return (
+    <svg viewBox="0 0 24 24" className={"iris" + (closed ? " closed" : "")} aria-hidden="true">
+      <circle className="ring" cx="12" cy="12" r="10" />
+      <circle className="hole" cx="12" cy="12" r="5.2" />
+      <g className="blades">
+        {[0, 60, 120, 180, 240, 300].map((a) => {
+          const r = (a * Math.PI) / 180;
+          return (
+            <line
+              key={a}
+              x1={12 + Math.cos(r) * 10}
+              y1={12 + Math.sin(r) * 10}
+              x2={12 + Math.cos(r + 2.1) * 5.2}
+              y2={12 + Math.sin(r + 2.1) * 5.2}
+            />
+          );
+        })}
+      </g>
+    </svg>
+  );
+}
+function Operation({ approval: { tool, args } }) {
+  const readable = (s) =>
+    String(s).replace(
+      /[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,
+      (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+  if (tool === "edit" && Array.isArray(args.edits))
+    return (
+      <div className="approval">
+        <strong>{readable(args.path)}</strong>
+        {args.edits.map((e, i) => (
+          <Diff
+            key={i}
+            text={
+              "@@ Change " +
+              (i + 1) +
+              " @@\n-" +
+              readable(e.oldText).replaceAll("\n", "\n-") +
+              "\n+" +
+              readable(e.newText).replaceAll("\n", "\n+")
+            }
+          />
+        ))}
+      </div>
+    );
+  const content =
+    tool === "write"
+      ? `Write ${args.path}\n\n${args.content}`
+      : tool === "consult"
+        ? `${args.reviewers.join(" + ")}\n\n${args.task}`
+        : tool === "cli_turn"
+          ? args.prompt
+          : args.command || JSON.stringify(args, null, 2);
+  return <pre className="approval">{readable(content)}</pre>;
+}
+function EditDialog({ config, close }) {
+  const [value, set] = useState(config.value || ""),
+    [error, setError] = useState("");
+  const Input = config.multi ? "textarea" : "input";
+  return (
+    <Dialog title={config.title} close={close}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await config.save(value.trim());
+            close();
+          } catch (e) {
+            setError(clean(e));
+          }
+        }}
+      >
+        <Input
+          data-focus
+          className="field"
+          rows={7}
+          maxLength={config.limit || 120}
+          value={value}
+          onChange={(e) => set(e.target.value)}
+        />
+        {error && <p className="warning">{error}</p>}
+        <footer className="modalFoot">
+          <button type="button" className="secondary" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={!value.trim()}>
+            Save
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  );
+}
+createRoot(document.getElementById("root"), {
+  onUncaughtError() {
+    const fallback = document.createElement("main");
+    fallback.className = "splash";
+    fallback.textContent =
+      "The workspace could not be displayed. Close and reopen the app. Saved sessions remain on disk.";
+    document.body.replaceChildren(fallback);
+    api("stop").catch(() => {});
+  },
+}).render(<App />);

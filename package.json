@@ -1,0 +1,49 @@
+{
+  "name": "pi-desktop",
+  "productName": "Pi Desktop",
+  "version": "0.2.1",
+  "license": "Apache-2.0",
+  "repository": "github:olishoc/Universal-Agent-Desktop",
+  "private": true,
+  "description": "A local desktop workspace for Pi sessions and code review",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.mjs",
+    "smoke": "npm run build && node test/smoke.mjs",
+    "dist:win": "npm run build && node scripts/package.mjs win32",
+    "dist:linux": "npm run build && node scripts/package.mjs linux"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.9.1",
+    "node-pty": "1.1.0"
+  },
+  "overrides": {
+    "minimatch": "11.0.12"
+  },
+  "devDependencies": {
+    "@electron-internal/extract-zip": "1.0.1",
+    "@electron/get": "5.1.0",
+    "@fontsource-variable/inter": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource-variable/manrope": "5.3.2",
+    "@fontsource-variable/newsreader": "5.3.1",
+    "@fontsource-variable/source-serif-4": "5.3.2",
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "electron": "45.7.0",
+    "esbuild": "0.28.2",
+    "lucide-react": "1.90.0",
+    "playwright-core": "1.66.0",
+    "png-to-ico": "3.0.2",
+    "prettier": "3.10.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "resedit": "3.1.1",
+    "sharp": "0.35.6"
+  }
+}
