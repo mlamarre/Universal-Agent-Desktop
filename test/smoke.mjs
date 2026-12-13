@@ -40,6 +40,7 @@ try {
   await click("Discover");
   await page.getByText("studio-test", { exact: true }).first().waitFor();
   await page.keyboard.press("Escape");
+  if (!process.env.UAD_DOC_TEST) {
   await shot("workspace");
   await click("Agents");
   await shot("agents");
@@ -54,11 +55,24 @@ try {
   await page.locator("dialog textarea").fill("Test project memory");
   await click("Save");
   await click("Close panel");
+  }
   const input = page.getByRole("textbox", { name: "Message" });
   async function submit(text) {
     await input.fill(text);
     await input.press("Enter");
   }
+  if(process.env.UAD_DOC_TEST){
+    const picker=page.locator('input[type=file]').first();
+    await picker.setInputFiles([join(process.cwd(),'release','sample.pdf'),join(process.cwd(),'release','sample.docx')]);
+    const range=page.getByLabel('sample.pdf pages');
+    await range.fill('2',{timeout:6000});
+    await shot('documents');
+    await submit('Read these files.');
+    await page.getByText('Streaming',{exact:true}).first().waitFor();
+    const request=JSON.stringify(f.requests.at(-1));
+    assert.match(request,/UAD_TEXT_6942/);assert.match(request,/WORD_567/);assert.doesNotMatch(request,/IGNORE_PAGE_ONE/);
+    assert.deepEqual(errors,[]);console.log('PDF page selection + DOCX reached local fixture');
+  } else {
   await input.fill("/chat");
   await input.press("Enter");
   await page.getByRole("button", { name: "Chat", exact: true }).waitFor();
@@ -90,6 +104,12 @@ try {
   await shot('conversation');
   await input.fill('');
   await click('Standard conversation width');
+  await click('Changes and project panel');
+  await page.locator('.inspector .timeline').waitFor();
+  await shot('overview');
+  await page.locator('.inspector header button[title="Artifacts"]').click();
+  await shot('artifacts');
+  await click('Close panel');
   await page.keyboard.press("Control+k");
   await page.getByPlaceholder("Search sessions, folders and actions…").fill("const pi = Math.PI");
   await page
@@ -173,6 +193,7 @@ try {
     });
     assert.ok(data.wsl);
     console.log("WSL bridge:", data);
+  }
   }
 } catch (e) {
   if (page && !process.argv.includes("--check-wsl")) {

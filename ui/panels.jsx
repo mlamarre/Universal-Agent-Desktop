@@ -23,8 +23,13 @@ import {
   Pencil,
   FolderOpen,
   ArrowUpRight,
+  Activity,
+  Package,
+  ListChecks,
+  Image as ImageIcon,
+  FolderSearch,
 } from "lucide-react";
-import { api, openLocal, Dialog, Toggle, IconButton, pretty, baseName, agentNames, Diff, number, relative } from "./components";
+import { api, openLocal, Dialog, Toggle, IconButton, pretty, baseName, agentNames, Diff, number, relative, pictureURL } from "./components";
 import {Usage,vendorOf} from './workspace';
 import {WorktreeList} from './optics';
 
@@ -44,14 +49,14 @@ function AutoMemory({cwd,enabled,busy,recalled}){
         )}
       </div>
       <input className="field memoryQuery" value={query} onChange={e=>{setQuery(e.target.value);confirm(false);}} placeholder="Search memories by meaning…"/>
-      <small className="vectorTag">Model2Vec · 256 dimensions · on device</small>
+      <small className="vectorTag">Hybrid · meaning + keywords + symbols · on device</small>
       {!enabled && <p>Automatic memory is off for this folder.</p>}
       {query&&!items.length&&<p>No matching memory.</p>}
       {items.slice(0, 60).map((m) => (
         <div className="memoryItem" key={m.id}>
           <div className="grow">
             <p>{m.body}</p>
-            <small>{relative(m.time)}{recalled.includes(m.id)?' · recalled':''}{m.exact?' · text match':m.score!=null?' · similarity '+m.score.toFixed(2):''}</small>
+            <small>{relative(m.time)}{recalled.includes(m.id)?' · recalled':''}{m.exact?' · text match':m.symbol?' · symbol match':m.keyword?' · keyword match':m.score!=null?' · similarity '+m.score.toFixed(2):''}{Object.keys(m.fields||{}).length?' · '+Object.keys(m.fields).join(' / '):''}</small>
           </div>
           <IconButton label="Forget this" onClick={() => load(m.id)}>
             <Trash2 />
@@ -68,6 +73,41 @@ function AutoMemory({cwd,enabled,busy,recalled}){
     </>
   );
 }
+
+
+const PICTURE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
+// Split a unified Git diff into per-file sections with line counts.
+export function diffFiles(text = "") {
+  const out = [];
+  for (const chunk of text.split(/^(?=diff --git )/m)) {
+    if (!chunk.trim()) continue;
+    const name = chunk.match(/^diff --git a\/(.+?) b\//)?.[1] || chunk.match(/^\+\+\+ b\/(.+)$/m)?.[1] || "changes";
+    let add = 0, del = 0;
+    for (const l of chunk.split("\n")) {
+      if (l.startsWith("+") && !l.startsWith("+++")) add++;
+      else if (l.startsWith("-") && !l.startsWith("---")) del++;
+    }
+    out.push({ name, add, del, text: chunk });
+  }
+  return out;
+}
+// Latest markdown checklist the model wrote (- [ ] / - [x]), shown as a live plan.
+export function planItems(rows = []) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.role !== "assistant" || !r.body) continue;
+    const items = [...r.body.matchAll(/^\s*[-*]\s+\[([ xX])\]\s+(.+)$/gm)].map((m) => ({ done: m[1] !== " ", text: m[2].trim() }));
+    if (items.length) return items;
+  }
+  return [];
+}
+const TABS = [
+  ["Overview", Activity],
+  ["Artifacts", Package],
+  ["Changes", GitCompare],
+  ["Agents", Users],
+  ["Memory", Brain],
+];
 
 export function Inspector({
   tab,
@@ -107,17 +147,31 @@ export function Inspector({
     };
   }, [tab, refresh, cwd, busy]);
   const files = useMemo(() => artifacts(rows), [rows]);
+  const plan = useMemo(() => planItems(rows), [rows]);
+  // When idle, show the last turn's tool calls so the panel is never empty after a run.
+  const lastRun = useMemo(() => {
+    const out = [], results = new Map();
+    let i = rows.length - 1;
+    while (i >= 0 && rows[i].role !== "user") i--;
+    for (const r of rows.slice(i + 1)) if (r.call) results.set(r.call, r);
+    for (const r of rows.slice(i + 1))
+      for (const c of r.calls || []) {
+        let hint = "";
+        try { const a = JSON.parse(c.args); hint = a.path || a.file_path || a.command || a.pattern || a.query || ""; } catch {}
+        out.push({ id: c.id, name: c.name, hint: String(hint).slice(0, 200), done: true, error: !!results.get(c.id)?.failed });
+      }
+    return out;
+  }, [rows]);
+  const shown = steps.length ? steps : lastRun;
+  const parts = useMemo(() => diffFiles(git?.diff), [git]);
   return (
     <aside className="inspector" data-glass="60">
       <header>
-        {[
-          ["Agents", Users],
-          ["Memory", Brain],
-          ["Changes", GitCompare],
-        ].map(([name, Icon]) => (
-          <button key={name} className={tab === name ? "active" : ""} onClick={() => show(name)}>
+        {TABS.map(([name, Icon]) => (
+          <button key={name} title={name} className={tab === name ? "active" : ""} onClick={() => show(name)}>
             <Icon />
-            {name}
+            {tab === name && name}
+            {name === "Artifacts" && files.length > 0 && tab !== name && <small className="count">{files.length}</small>}
           </button>
         ))}
         <IconButton label="Close panel" onClick={() => show("")}>
@@ -125,7 +179,7 @@ export function Inspector({
         </IconButton>
       </header>
       <div className="inspectScroll">
-        {tab === "Agents" && (
+        {tab === "Overview" && (
           <>
             <div className="sectionLabel">Lead model</div>
             <div className="agent">
@@ -139,35 +193,93 @@ export function Inspector({
               </div>
             </div>
             <Usage usage={usage} totals={totals} model={model} />
-            <details className="artifacts" open>
-              <summary>Artifacts · {files.length}</summary>
-              {!files.length && <small>Successful writes, edits and local links appear here.</small>}
-              <div>{files.map(({path,kind}) => <button key={path} title={path} onClick={() => openLocal(path)}>
-                <span className="ellipsis">{baseName(path)}</span><small>{kind}</small>
-              </button>)}</div>
-            </details>
-            {steps.length>0&&<section className="timeline"><div className="sectionLabel">Live activity</div>{steps.slice(-10).map(s=><div key={s.id} className="row">{s.done?<Check className={s.error?'error':'success'}/>:<LoaderCircle className="spin"/>}<strong>{s.name}</strong><span className="ellipsis" title={s.hint}>{s.hint}</span></div>)}</section>}
+            {plan.length > 0 && (
+              <section className="plan">
+                <div className="sectionLabel"><ListChecks /> Plan · {plan.filter((p) => p.done).length}/{plan.length}</div>
+                {plan.map((p, i) => (
+                  <div key={i} className={"row" + (p.done ? " done" : "")}>
+                    {p.done ? <Check className="success" /> : <span className="todo" />}
+                    <span>{p.text}</span>
+                  </div>
+                ))}
+              </section>
+            )}
+            <section className="timeline">
+              <div className="sectionLabel">{busy ? "Live activity" : "Last run"}</div>
+              {!shown.length && <small>Tool calls appear here while the agent works.</small>}
+              {shown.slice(-40).map((s) => (
+                <div key={s.id} className="row">
+                  {s.done ? <Check className={s.error ? "error" : "success"} /> : <LoaderCircle className="spin" />}
+                  <strong>{s.name}</strong>
+                  <span className="ellipsis" title={s.hint}>{s.hint}</span>
+                </div>
+              ))}
+            </section>
+            {files.length > 0 && (
+              <button className="secondary full" onClick={() => show("Artifacts")}>
+                <Package /> {files.length} artifact{files.length > 1 ? "s" : ""} <ArrowRight />
+              </button>
+            )}
+          </>
+        )}
+        {tab === "Artifacts" && (
+          <>
+            <div className="sectionLabel">Files from this session · {files.length}</div>
+            {!files.length && (
+              <div className="empty">
+                <Package />
+                <strong>No artifacts yet</strong>
+                <p>Files the agent writes or edits, and local files it links, collect here.</p>
+              </div>
+            )}
+            <div className="artifactGrid">
+              {[...files].reverse().map(({ path, kind }) => (
+                <div key={path} className="artifactCard">
+                  {PICTURE.test(path) ? (
+                    <button className="thumb" title={"Open " + path} onClick={() => openLocal(path)}>
+                      <img src={pictureURL(path)} alt={baseName(path)} loading="lazy" />
+                    </button>
+                  ) : (
+                    <button className="thumb file" title={"Open " + path} onClick={() => openLocal(path)}>
+                      <span>{(path.match(/\.(\w+)$/)?.[1] || "file").toUpperCase()}</span>
+                    </button>
+                  )}
+                  <div className="meta">
+                    <strong className="ellipsis" title={path}>{baseName(path)}</strong>
+                    <small>{kind}</small>
+                  </div>
+                  <IconButton label="Show in folder" onClick={() => openLocal(path, "reveal")}>
+                    <FolderSearch />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {tab === "Agents" && (
+          <>
             <div className="sectionLabel">Workers</div>
             <p>
               Enable for <b>{baseName(cwd)}</b>. With <b>Orchestrate</b> switched on in the top bar, the lead
-              model can ask these CLIs for reviews (Plan) or parallel implementations in separate Git worktrees
-              (Code).
+              model can delegate reviews (Plan) or parallel implementations in separate Git worktrees
+              (Code) to CLI workers or your local multi-slot GPU model.
             </p>
             {Object.entries(agentNames).map(([key, name]) => {
               const found = info.agents[key],
                 enabled = project.agents.includes(key);
+              const localName = key === "local" && info.localWorkerModel ? info.localWorkerModel.split("/").pop() : "";
               return (
                 <div key={key} className="agent">
-                  <div className={"vendor " + key}>{key === "claude" ? "✳" : "✦"}</div>
+                  <div className={"vendor " + key}>{key === "claude" ? "✳" : key === "local" ? "⬡" : "✦"}</div>
                   <div className="grow">
                     <strong>{name}</strong>
                     <small>
                       {reviews[key] ||
                         (!found
-                          ? "CLI not found"
+                          ? (key === "local" ? "No local model connected" : "CLI not found")
                           : enabled
-                            ? "Available in " + (mode === "chat" ? "Plan & Code" : mode)
-                            : "CLI detected")}
+                            ? (key === "local" ? `Parallel GPU · ${localName || "ready"}` : "Available in " + (mode === "chat" ? "Plan & Code" : mode))
+                            : (key === "local" ? `Detected · ${localName || "local"}` : "CLI detected"))}
                     </small>
                   </div>
                   <Toggle
@@ -187,10 +299,15 @@ export function Inspector({
               className="secondary full"
               disabled={!project.agents.length||busy||model?.cli}
               onClick={()=>{setOrchestration(true);compose(
-                  `Use consult with ${project.agents.length >= 2 ? "both reviewers in parallel" : project.agents[0]} to independently review the following. Compare the findings and explain your recommendation.\n\n`,
+                  project.agents.length === 1 && project.agents[0] === "local"
+                    ? "Use consult with agent='local' and 3 perspectives (e.g. architecture, correctness, performance) to run a parallel local review of the following. Compare findings and explain your recommendation.\n\n"
+                    : `Use consult with ${project.agents.length >= 2 ? "both reviewers in parallel" : project.agents[0]} to independently review the following. Compare the findings and explain your recommendation.\n\n`,
                   'plan');}}
             ><Users/> Draft team review <ArrowRight/></button>
-            <button className="secondary full parallel" disabled={!project.agents.length||busy||model?.cli} onClick={()=>{setOrchestration(true);compose(`Use implement_parallel to assign independent changes to ${project.agents.join(' and ')} in separate worktrees. Start from committed HEAD. Inspect and test their results and report the branch paths before integrating.\n\nGoal: `,'code');}}>Draft parallel implementation <ArrowRight/></button>
+            <button className="secondary full parallel" disabled={!project.agents.length||busy||model?.cli} onClick={()=>{setOrchestration(true);compose(
+              project.agents.length === 1 && project.agents[0] === "local"
+                ? "Use implement_parallel to assign 2-4 independent tasks to local workers in parallel Git worktrees. Start from committed HEAD. Inspect, verify, and merge their results.\n\nGoal: "
+                : `Use implement_parallel to assign independent changes to ${project.agents.join(' and ')} in separate worktrees. Start from committed HEAD. Inspect and test their results and report the branch paths before integrating.\n\nGoal: `,'code');}}>Draft parallel implementation <ArrowRight/></button>
             {model?.cli&&<small>Choose an SDK model as the lead to orchestrate.</small>}
             <WorktreeList cwd={cwd} busy={busy} chooseFolder={chooseFolder}/> 
             <div className="hint">
@@ -274,7 +391,16 @@ export function Inspector({
                     >
                       Draft diff review <ArrowUpRight />
                     </button>
-                    <Diff text={git.diff} />
+                    <div className="sectionLabel">{parts.length} file{parts.length === 1 ? "" : "s"} · <span className="add">+{parts.reduce((n, f) => n + f.add, 0)}</span> <span className="del">−{parts.reduce((n, f) => n + f.del, 0)}</span></div>
+                    {parts.map((f) => (
+                      <details key={f.name} className="fileDiff" open={parts.length <= 3}>
+                        <summary>
+                          <span className="ellipsis" title={f.name}>{f.name}</span>
+                          <small><span className="add">+{f.add}</span> <span className="del">−{f.del}</span></small>
+                        </summary>
+                        <Diff text={f.text} />
+                      </details>
+                    ))}
                     {git.truncated && <small>Diff truncated at 180,000 characters.</small>}
                   </>
                 ) : (

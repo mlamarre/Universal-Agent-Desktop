@@ -15,6 +15,9 @@ await build({
   legalComments: "eof",
   logLevel: "info",
 });
+await build({entryPoints:['node_modules/pdfjs-dist/build/pdf.mjs'],bundle:true,format:'iife',globalName:'uadPdf',target:'chrome140',minify:true,define:{'import.meta.url':'document.baseURI'},outfile:'build/pdf-reader.js'});
+await copyFile('node_modules/pdfjs-dist/build/pdf.worker.min.mjs','build/pdf.worker.mjs');
+for(const lib of ['pdfjs-dist','fflate'])await copyFile(`node_modules/${lib}/LICENSE`,`build/${lib}-LICENSE.txt`);
 await copyFile("ui/index.html", "build/index.html");
 await copyFile("ui/icon.svg", "build/icon.svg");
 const svg = await readFile("ui/icon.svg");

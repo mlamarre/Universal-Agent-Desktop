@@ -117,3 +117,22 @@ test("round prompts carry the goal and the protocol", () => {
   assert.match(protocol(goal, 4, { kind: "wait", note: "CFD run" }), /round 4\. You asked to wait \(CFD run\)/);
   assert.match(describe({ state: "limited", wakeAt: T0 + 65 * MINUTE }, T0), /1 h 5 min/);
 });
+
+test("persistent explorer never stops on DONE, supports unlimited rounds, and still obeys stop time and BLOCKED", () => {
+  const g = { goal: "Explore UI & visuals", persistent: true, maxRounds: 0, round: 50, pause: 0 };
+  assert.equal(stopReason(g, T0), "");
+  // DONE rolls over into a fresh ready round
+  const next = plan(g, { kind: "done", note: "finished v1" }, T0);
+  assert.equal(next.state, "ready");
+  assert.match(next.note, /planning next angle/);
+  // Stop time and BLOCKED still halt safely
+  assert.match(stopReason({ ...g, stopAt: T0 }, T0), /stop time/);
+  assert.equal(plan(g, { kind: "blocked", note: "need permission" }, T0).state, "blocked");
+  // Protocol explicitly tells model never to emit DONE and to try visual/vision/new angles
+  const r1 = protocol(g, 1);
+  assert.match(r1, /PERSISTENT EXPLORER MODE/);
+  assert.match(r1, /image vision/);
+  assert.doesNotMatch(r1, /SUPERGOAL: DONE —/);
+  const r2 = protocol(g, 2, { kind: "done", note: "v1" });
+  assert.match(r2, /do NOT stop/);
+});

@@ -30,13 +30,14 @@ import {
 } from "lucide-react";
 import { api, IconButton, Toggle, Dialog, relative, number } from "./components";
 import { startLight, lampColor } from './raylight';
+import { shouldPollQuota } from './hibernate.mjs';
 import {Time,Cache} from './optics';
-import {ArrowUpRight,BookOpen,ScanSearch,ListChecks,FileCode2} from 'lucide-react';
+import {ArrowUpRight,BookOpen,ScanSearch,ListChecks,FileCode2,Maximize2,Minimize2} from 'lucide-react';
 import {SourceBrowser} from './sources';
 
 /* Ray-marched light behind the glass. The same light position drives the specular rims on panels. */
 // The lamp colour also tints CSS: light guides, rims and the lens use --lamp.
-export const Light = memo(function Light({ busy, reduce, dark, source, flash, live }) {
+export const Light = memo(function Light({ busy, reduce, dark, source, flash, live, hibernating }) {
   const bench = useRef(),
     glints = useRef(),
     engine = useRef();
@@ -73,9 +74,9 @@ export const Light = memo(function Light({ busy, reduce, dark, source, flash, li
     if (flash) engine.current?.set({ flash: true });
   }, [flash]);
   useEffect(() => {
-    engine.current?.set({ live: !!live });
-    window.desktop.call("liveBackground", { on: !!live }).catch(() => {});
-  }, [live]);
+    engine.current?.set({ live: !!live, hibernating: !!hibernating });
+    window.desktop.call("liveBackground", { on: !!live && !hibernating }).catch(() => {});
+  }, [live, hibernating]);
   return (
     <>
       <div className={"light" + (busy ? " busy" : "") + (fallback ? " fallback" : "")} aria-hidden="true">
@@ -98,33 +99,52 @@ const vendorOf = (m) =>
         : "local";
 export { vendorOf };
 
-// One shared, slowly refreshed quota reading (it shells out to the CLIs).
+// One shared, activity-driven quota reading (avoids spawning CLIs while idle or hidden).
 let quotaCache = null,
   quotaAt = 0,
   quotaLoad = null;
-function readQuota() {
-  if (Date.now() - quotaAt < 90000 && quotaCache) return Promise.resolve(quotaCache);
+const quotaListeners = new Set();
+function readQuota(force = false) {
+  if (!force && Date.now() - quotaAt < 120000 && quotaCache) return Promise.resolve(quotaCache);
   quotaLoad ||= api("usage")
     .then((q) => {
       quotaCache = q;
       quotaAt = Date.now();
+      for (const fn of quotaListeners) fn(q);
       return q;
     })
     .finally(() => (quotaLoad = null));
   return quotaLoad;
 }
-function useQuota() {
+export function refreshQuota() {
+  if (document.hidden) return;
+  readQuota(true).catch(() => {});
+}
+function useQuota(sleeping = false) {
   const [quota, setQuota] = useState(quotaCache);
   useEffect(() => {
     let live = true;
-    const load = () => readQuota().then((q) => live && setQuota(q), () => {});
-    load();
-    const timer = setInterval(load, 120000);
+    const onUpdate = (q) => live && setQuota(q);
+    quotaListeners.add(onUpdate);
+    const maybeLoad = () => {
+      if (shouldPollQuota({ sleeping, hidden: document.hidden, lastAt: quotaAt }))
+        readQuota().then(onUpdate, () => {});
+    };
+    maybeLoad();
+    const timer = sleeping ? null : setInterval(maybeLoad, 180000);
+    const onWake = () => {
+      if (!document.hidden && !sleeping) maybeLoad();
+    };
+    addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
       live = false;
-      clearInterval(timer);
+      quotaListeners.delete(onUpdate);
+      if (timer) clearInterval(timer);
+      removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
     };
-  }, []);
+  }, [sleeping]);
   return quota;
 }
 const claudeLeft = (q) => {
@@ -134,8 +154,8 @@ const claudeLeft = (q) => {
 };
 
 /* Instrument readout along the bottom: context, tokens, cost, memory, quotas, engine. */
-export function Readout({ usage, totals, model, info, recalled }) {
-  const quota = useQuota();
+export function Readout({ usage, totals, model, info, recalled, hibernating, onHibernate, warmCli = 0, canCompact = false, onCompact }) {
+  const quota = useQuota(!!hibernating);
   const pct = usage?.percent;
   const c = claudeLeft(quota),
     g = left(quota?.antigravity, /gemini/i);
@@ -152,6 +172,11 @@ export function Readout({ usage, totals, model, info, recalled }) {
         </span>
         <b>{pct != null ? (usage?.estimated ? '~' : '') + Math.round(pct) + '%' : '—'}</b>
       </span>
+      {pct >= 72 && canCompact && onCompact && (
+        <button type="button" className="chip" style={{ padding: "0 6px", fontSize: "11px" }} title="Context is getting full — compact older messages now" onClick={onCompact}>
+          compact
+        </button>
+      )}
       <span title="Tokens reported in this session">
         tok <b>{number(totals.tokens)}</b>
       </span>
@@ -177,6 +202,20 @@ export function Readout({ usage, totals, model, info, recalled }) {
           gemini <b>{Math.round(g)}%</b>
         </span>
       )}
+      {warmCli > 0 && (
+        <span title="Persistent warm CLI sessions ready for fast follow-up turns">
+          warm <b>{warmCli}</b>
+        </span>
+      )}
+      {hibernating ? (
+        <span className="hibernating" title="Hibernating: background timers, animations and quota polling paused">
+          <b>sleep</b>
+        </span>
+      ) : onHibernate ? (
+        <button type="button" className="chip" style={{ padding: "0 6px", fontSize: "11px", opacity: 0.7 }} title="Hibernate now (pause background loops and unload idle local model)" onClick={onHibernate}>
+          sleep
+        </button>
+      ) : null}
       <span>
         {info?.wsl ? "wsl" : "local"} <b>{info?.version}</b>
       </span>
@@ -336,6 +375,13 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
   const slot = useRef();
   const [draft, setDraft] = useState(url || "https://");
   const [where, setWhere] = useState({ loading: false, title: "" });
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!full) return;
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); setFull(false); } };
+    addEventListener("keydown", key, true);
+    return () => removeEventListener("keydown", key, true);
+  }, [full]);
   useEffect(() => {
     const off = window.desktop.listen(({ event, data }) => {
       if (event !== "location") return;
@@ -370,17 +416,21 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
     const observer = new ResizeObserver(place);
     observer.observe(slot.current);
     addEventListener("resize", place);
-    const timer = setInterval(place, 900);
+    document.addEventListener("visibilitychange", place);
+    const timer = setInterval(() => {
+      if (!document.hidden && document.hasFocus()) place();
+    }, 1500);
     return () => {
       observer.disconnect();
       removeEventListener("resize", place);
+      document.removeEventListener("visibilitychange", place);
       clearInterval(timer);
       api("browser.bounds", { hidden: true }).catch(() => {});
     };
-  }, [hidden, zoom]);
+  }, [hidden, zoom, full]);
   const go = (action) => api("browser.go", { action }).catch((e) => toastMsg(e.message));
   return (
-    <div className="browserPane">
+    <div className={"browserPane" + (full ? " full" : "")}>
       <form
         className="urlbar"
         onSubmit={(e) => {
@@ -409,6 +459,9 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
           }
         >
           <Camera />
+        </IconButton>
+        <IconButton label={full ? "Exit full screen (Esc)" : "Full screen"} onClick={() => setFull((v) => !v)}>
+          {full ? <Minimize2 /> : <Maximize2 />}
         </IconButton>
       </form>
       <div className="browserSlot" ref={slot}>
@@ -490,16 +543,9 @@ export function Activity({ jobs, viewing, open, stop }) {
 
 const pct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
 export function Usage({ usage, totals, model }) {
-  const [quota, setQuota] = useState(null);
+  const quota = useQuota(false);
   useEffect(() => {
-    let live = true;
-    const load = () => api("usage").then((q) => live && setQuota(q), () => {});
-    load();
-    const timer = setInterval(load, 90000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
+    readQuota().catch(() => {});
   }, []);
   const used = pct(usage?.percent);
   const claude = quota?.claude?.unifiedWindows;
@@ -525,6 +571,11 @@ export function Usage({ usage, totals, model }) {
           {totals.cost ? "$" + totals.cost.toFixed(3) : "—"}
         </div>
       </div>
+      {totals.calls>0&&<div className="cacheStats">
+        <div className="stat"><span>Pi inference calls</span>{totals.calls}</div>
+        {totals.reasoning>0&&<div className="stat"><span>Reported reasoning tokens</span>{number(totals.reasoning)}</div>}
+        <div className="stat" title="Cumulative tool text removed from requests, not billed token savings"><span>Characters omitted</span>{number(totals.omitted)}</div>
+      </div>}
       <Cache totals={totals}/>
       {(claude || quota?.antigravity?.length > 0) && (
         <div className="quotas">
@@ -627,6 +678,18 @@ export function Connections({ info, close, openTerminal, attach, access, setAcce
         </button>
         <div className="sectionLabel">
           <ShieldCheck /> What the agent can use
+        </div>
+        <div className="stat">
+          <span title="Terse answers, compact worker reports and tighter tool excerpts when history compression is enabled">Token economy</span>
+          <Toggle label="Token economy" value={prefs.lean!==false} onChange={(lean)=>change({lean})}/>
+        </div>
+        <div className="stat">
+          <span title="Pause background animations, quota polling, timers and idle local models when inactive">Auto-hibernate</span>
+          <Toggle label="Auto-hibernate" value={prefs.hibernate!==false} onChange={(hibernate)=>change({hibernate})}/>
+        </div>
+        <div className="stat">
+          <span title="Shorten large historical tool results in Plan and Code. Original text stays in the session.">Compact tool history · Pi models</span>
+          <Toggle label="Compact tool history" value={prefs.optimize !== false} onChange={(optimize) => change({ optimize })} />
         </div>
         <div className="stat">
           <span>Web search and page reading</span>

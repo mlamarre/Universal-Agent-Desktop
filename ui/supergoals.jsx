@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Target, Pause, Play, Square, ArrowUpRight, MoonStar } from "lucide-react";
 import { Dialog, Toggle, api, pretty } from "./components";
 import { verdict, plan, stopReason, LIMIT, protocol, modelFor, describe, when, MINUTE } from "./supergoal.mjs";
+import { nextWakeDelay } from "./hibernate.mjs";
 
 const ACTIVE = new Set(["running", "ready", "sleeping", "limited"]);
 const key = (backend) => "supergoals:" + backend;
@@ -93,20 +94,35 @@ export function useSupergoals({ backend, ready, runRound, notify }) {
       setGoals(live.current);
     }
     if (!ready) return;
-    const tick = () => {
+    let timer = null,
+      disposed = false;
+    const arm = () => {
+      if (disposed) return;
+      clearTimeout(timer);
+      timer = null;
       const now = Date.now();
       for (const g of live.current)
         if (["ready", "sleeping", "limited"].includes(g.state) && (g.wakeAt || 0) <= now && !running.current.has(g.key)) round(g);
+      const delay = nextWakeDelay(live.current, Date.now());
+      if (delay !== null) timer = setTimeout(arm, Math.max(250, delay));
     };
-    tick();
-    const t = setInterval(tick, 1500);
-    return () => clearInterval(t);
-  }, [backend, ready]);
+    arm();
+    const wake = () => {
+      if (!document.hidden) arm();
+    };
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [backend, ready, goals]);
   const active = ready && goals.some((g) => ACTIVE.has(g.state));
+  const anyRunning = ready && goals.some((g) => g.state === "running" || g.state === "ready");
   useEffect(() => {
-    // Overnight runs: keep the computer awake and the window's timers unthrottled.
-    api("keepAwake", { on: active }).catch(() => {});
-  }, [active]);
+    // Overnight runs: keep the computer awake, but allow renderer throttling while merely sleeping between rounds.
+    api("keepAwake", { on: active, unthrottle: anyRunning }).catch(() => {});
+  }, [active, anyRunning]);
 
   return {
     goals,
@@ -166,7 +182,7 @@ export function SupergoalStrip({ goals, actions, open, stopRun, now, session, ac
       {details && <Dialog title="Supergoal history" close={() => setDetails(false)}>
         <div className="goalHistory">{shown.map(g => <section key={g.key}>
           <strong>{g.goal}</strong>
-          <p>{describe(g, now)} · Round {g.round} of {g.maxRounds} · {(g.lastModel || g.model).split('/').pop()}</p>
+          <p>{describe(g, now)} · Round {g.round}{g.persistent && !g.maxRounds ? ' · ∞ explorer' : ` of ${g.maxRounds}`}{g.persistent && g.maxRounds ? ' · explorer' : ''} · {(g.lastModel || g.model).split('/').pop()}</p>
           <div className="row">
             {g.id && <button className="secondary" onClick={() => { setDetails(false); open(g); }}>Open session</button>}
             {ACTIVE.has(g.state) ? <button className="secondary" onClick={() => actions.pause(g.key, () => stopRun(g))}>Pause</button> : g.state !== 'done' && <>
@@ -189,7 +205,7 @@ export function SupergoalStrip({ goals, actions, open, stopRun, now, session, ac
             <b>{g.goal.split("\n")[0].slice(0, 70)}</b>
             <span>{describe(g, now)}</span>
           </button>
-          <button className="round" aria-label="Supergoal history" title="Round history and goal controls" onClick={() => {setEditing(null); setDetails(true);}}>R{g.round || 0}/{g.maxRounds || 40}{shown.length > 1 ? ` · +${shown.length-1}` : ''}</button>
+          <button className="round" aria-label="Supergoal history" title="Round history and goal controls" onClick={() => {setEditing(null); setDetails(true);}}>R{g.round || 0}/{g.persistent && !g.maxRounds ? '∞' : (g.maxRounds || 40)}{shown.length > 1 ? ` · +${shown.length-1}` : ''}</button>
           {["sleeping", "limited"].includes(g.state) && (
             <button className="chip" title="Run the next round now" onClick={() => actions.now(g.key)}>
               Try now
@@ -219,11 +235,12 @@ export function SupergoalStrip({ goals, actions, open, stopRun, now, session, ac
 }
 
 const levelsOf = (m) => (m?.reasoning ? ['auto', ...m.levels] : []);
-export function SupergoalDialog({ initial, models, selected, effort, supervisor, occupied, orchestration, agents, ask, cwd, session, close, start }) {
+export function SupergoalDialog({ initial, initialPersistent = false, models, selected, effort, supervisor, occupied, orchestration, agents, ask, cwd, session, close, start }) {
   const [here, setHere] = useState(!!session && !occupied);
   const primary = models.filter((m) => !m.cli);
   const clis = models.filter((m) => m.cli);
   const [goal, setGoal] = useState(initial || "");
+  const [persistent, setPersistent] = useState(!!initialPersistent);
   const [model, setModel] = useState(selected || models[0]?.key || "");
   const chosen = models.find((m) => m.key === model);
   const [level, setLevel] = useState(levelsOf(chosen).includes(effort) ? effort : levelsOf(chosen).includes("medium") ? "medium" : levelsOf(chosen)[0] || "off");
@@ -232,7 +249,7 @@ export function SupergoalDialog({ initial, models, selected, effort, supervisor,
   const [stopAt, setStopAt] = useState("");
   const [pause, setPause] = useState(0);
   const [retry, setRetry] = useState(20);
-  const [maxRounds, setMaxRounds] = useState(40);
+  const [maxRounds, setMaxRounds] = useState(initialPersistent ? 0 : 40);
   const [orch, setOrch] = useState(!!orchestration && agents.length > 0);
   const [error, setError] = useState("");
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -268,7 +285,8 @@ export function SupergoalDialog({ initial, models, selected, effort, supervisor,
             stopAt: stopTime || null,
             pause: Number(pause) || 0,
             retry: Number(retry) || 20,
-            maxRounds: Number(maxRounds) || 40,
+            persistent,
+            maxRounds: persistent && Number(maxRounds) === 0 ? 0 : Number(maxRounds) || 40,
             orchestration: orch && !chosen.cli,
             supervisor: !orch && !chosen.cli && supervisor !== model ? supervisor : undefined,
             mode: "code",
@@ -278,9 +296,16 @@ export function SupergoalDialog({ initial, models, selected, effort, supervisor,
       >
         <p className="hint">
           <Target />
-          Code mode · Keep Pi open. Stops when done, blocked, or at the round limit.
+          {persistent
+            ? "Persistent Explorer · Never stops on DONE — keeps inventing new plans, visual/vision checks and experiments until paused, stopped, or stop time."
+            : "Normal Goal · Code mode. Stops when verified DONE, blocked, or at the round limit."}
           {supervisor && !orch && !chosen?.cli && supervisor !== model ? ` Supervisor: ${supervisor.split('/').pop()}.` : ''}
         </p>
+        <div className="roundPresets" role="group" aria-label="Goal mode">
+          Mode
+          <button type="button" aria-pressed={!persistent} onClick={() => { setPersistent(false); if (!maxRounds) setMaxRounds(40); }}>Normal goal</button>
+          <button type="button" aria-pressed={persistent} onClick={() => { setPersistent(true); setMaxRounds(0); }}>Persistent explorer ∞</button>
+        </div>
         <textarea
           data-focus
           className="field"
@@ -319,9 +344,9 @@ export function SupergoalDialog({ initial, models, selected, effort, supervisor,
             </select>
           </label>
         </div>
-        <div className="roundPresets">Round limit {[3, 10, 40].map(n => <button key={n} type="button" aria-pressed={maxRounds === n} onClick={() => setMaxRounds(n)}>{n}</button>)}</div>
+        <div className="roundPresets">Round limit {[...(persistent ? [0] : []), 3, 10, 40].map(n => <button key={n} type="button" aria-pressed={maxRounds === n} onClick={() => setMaxRounds(n)}>{n === 0 ? '∞' : n}</button>)}</div>
         <details className="schedule" open={scheduleOpen} onToggle={(e) => setScheduleOpen(e.currentTarget.open)}>
-          <summary>Schedule &amp; limits · {maxRounds} rounds{stopTime ? ` · stop by ${fmt(stopTime)}` : ""}{fallback ? " · fallback enabled" : ""}</summary>
+          <summary>Schedule &amp; limits · {persistent && !maxRounds ? '∞ rounds' : `${maxRounds} rounds`}{stopTime ? ` · stop by ${fmt(stopTime)}` : ""}{fallback ? " · fallback enabled" : ""}</summary>
           <small>Stop time blocks new rounds, not running jobs.</small>
           <div className="grid2">
           <label>
@@ -360,8 +385,8 @@ export function SupergoalDialog({ initial, models, selected, effort, supervisor,
             <input type="range" min="0" max="60" step="5" value={pause} onChange={(e) => setPause(Number(e.target.value))} />
           </label>
           <label>
-            <span>At most {maxRounds} rounds</span>
-            <input type="range" min="1" max="200" step="1" value={maxRounds} onChange={(e) => setMaxRounds(Number(e.target.value))} />
+            <span>{persistent && !maxRounds ? "Unlimited rounds (stop manually or via stop time)" : `At most ${maxRounds} rounds`}</span>
+            <input type="range" min={persistent ? "0" : "1"} max="200" step="1" value={maxRounds} onChange={(e) => setMaxRounds(Number(e.target.value))} />
           </label>
           </div>
         </details>

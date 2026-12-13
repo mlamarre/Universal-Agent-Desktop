@@ -26,7 +26,7 @@ export async function fixture() {
     const tool = last.role === "user" && text.match(/^(write|read|consult|bash|ask_supervisor) test/)?.[1];
     const args = {
       ask_supervisor: { question: 'What should I verify?' },
-      read: { path: "hello.md", offset: 1, limit: 5 },
+      read: { path: "hello.md", offset: 1, limit: 5, ...(data.model==='adaptive-test'?{next_phase:'diagnose'}:{}) },
       write: { path: "hello.md", content: "Hello!" },
       consult: { agent: "both", task: "Describe project. No edits." },
       bash: { command: "echo should-not-run", timeout: 2 },

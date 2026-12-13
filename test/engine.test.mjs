@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fixture } from "./fixture.mjs";
 import { snapshot } from '../desktop/supervisor.mjs';
@@ -74,6 +74,11 @@ test(
   { timeout: 30000 },
   async (t) => {
     const f = await fixture();
+    await mkdir(f.env.PI_CODING_AGENT_DIR,{recursive:true});
+    await writeFile(join(f.env.PI_CODING_AGENT_DIR,'models.json'),JSON.stringify({providers:{mock:{
+      baseUrl:`http://127.0.0.1:${f.port}/v1`,api:'openai-completions',apiKey:'fixture',
+      compat:{supportsReasoningEffort:true},models:[{id:'adaptive-test',reasoning:true,contextWindow:32768,maxTokens:2048}]
+    }}}));
     const c = client(f.env);
     t.after(async () => {
       c.close();
@@ -134,7 +139,7 @@ test(
         .at(-1)
         .tools.map((t) => t.function.name)
         .sort(),
-      ['find','grep','lab_inventory','ls','read','recall_memory','usage'],
+      ['find','grep','lab_inventory','locate_symbol','ls','project_map','read','recall_memory','usage'],
     );
     const supervisor = local.models.find(m => m.id === 'studio-wise').key;
     const supervised = { ...opts, supervisor, mode: 'plan', id: read.id, prompt: 'ask_supervisor test' };
@@ -176,6 +181,21 @@ test(
     assert.equal(f.requests.length-before,2);
     assert.match(exhausted.rows.at(-1).error,/Output limit/);
     }
+    const smart={...opts,mode:'plan',adaptive:true,optimize:true,prompt:'read test',autoMemory:false};
+    await writeFile(join(init.base,'hello.md'),'R'.repeat(4200));
+    const trace1=await call('run',smart);
+    const trace2=await call('run',{...smart,id:trace1.id});
+    const visible=JSON.stringify(f.requests.at(-1).messages);
+    assert.match(visible,/recall_output id=/);
+    assert.equal(visible.split('R'.repeat(4200)).length,2);
+    assert.equal(trace2.rows.filter(r=>r.inference).length,4);
+    assert.ok(trace2.rows.at(-1).inference.omitted>3900);
+    const restored=await call('load',{id:trace2.id});
+    assert.equal(restored.rows.filter(r=>r.body?.includes('R'.repeat(4200))).length,2);
+    assert.equal(restored.rows.at(-1).inference.count,1);
+    const dynamic=await call('run',{...smart,model:'mock/adaptive-test',level:'medium'});
+    assert.deepEqual(dynamic.rows.filter(r=>r.inference).map(r=>r.inference.level),['medium','high']);
+    assert.deepEqual(f.requests.slice(-2).map(r=>r.reasoning_effort),['medium','high']);
     const wait = call("run", { ...opts, prompt: "wait test" });
     await new Promise((r) => setTimeout(r, 180));
     await assert.rejects(call("run", opts), /Finish/);
@@ -220,7 +240,8 @@ if (argv[0] === 'models') {
   console.log('gemini-4-neon-high\\tGemini 4 Neon (High)');
   process.exit(0);
 }
-fs.writeFileSync(${JSON.stringify(agyLog)}, JSON.stringify({ argv }));
+const stdin = fs.readFileSync(0, 'utf8');
+fs.writeFileSync(${JSON.stringify(agyLog)}, JSON.stringify({ argv, stdin }));
 console.log(JSON.stringify({
   event: 'result',
   result: {
@@ -268,10 +289,10 @@ console.log(JSON.stringify({
     assert.ok(agyCall.argv.includes('--mode') && agyCall.argv[agyCall.argv.indexOf('--mode') + 1] === 'plan');
     assert.ok(agyCall.argv.includes('--disable-slash-commands'));
     assert.ok(agyCall.argv.includes('--model') && agyCall.argv[agyCall.argv.indexOf('--model') + 1] === 'gemini-4-neon-high');
-    const printArg = agyCall.argv.find(a => a.startsWith('--print='));
-    assert.ok(printArg);
-    assert.match(printArg, /Check bounds/);
-    assert.match(printArg, /What should I verify\?/);
+    assert.ok(agyCall.argv.includes('--input-format') && agyCall.argv[agyCall.argv.indexOf('--input-format') + 1] === 'stream-json');
+    const agyContent = JSON.parse(agyCall.stdin.trim()).message.content;
+    assert.match(agyContent, /Check bounds/);
+    assert.match(agyContent, /What should I verify\?/);
     assert.match(JSON.stringify(f.requests.at(-1).messages.at(-1)), /Antigravity supervisor advice: verify invariants/);
   },
 );

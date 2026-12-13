@@ -83,6 +83,7 @@ function Remove-Staging { if (Test-Path -LiteralPath $staging) { Remove-Item -Li
 robocopy $source $staging /E /COPY:DAT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 $rc = $LASTEXITCODE
 if ($rc -ge 8) { Remove-Staging; throw "Staging copy failed (robocopy $rc). The installed version was not touched." }
+$global:LASTEXITCODE = 0
 
 # --- Validate the staged copy before touching the runtime ---
 try {
@@ -132,3 +133,4 @@ if (Test-Path $key) {
 Write-Host "Installed $version to $runtime"
 if ($hadRuntime) { Write-Host "Previous version kept at $backup" }
 Write-Host 'Pi Desktop was not started. Launch it when ready.'
+exit 0

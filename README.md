@@ -1,22 +1,23 @@
 # Universal Agent Desktop (UAD)
 
-Use **Claude Code, Google Antigravity and local models** in one desktop workspace. Start with a local model, ask a second model to review a decision, then continue the same thread. UAD is an independent [Pi](https://pi.dev) client, not a vendor product. Formerly Pi Desktop; the executable and existing profile keep that name for compatibility.
+Use **Claude Code, Google Antigravity, ChatGPT and local models** in one desktop workspace, with a harness built to finish verified tasks with as few tokens as possible. UAD is an independent, open-source [Pi](https://pi.dev) desktop client (Electron + React + the Pi SDK). It is not an official Pi, OpenAI, Anthropic or Google product.
 
-[Releases](https://github.com/olishoc/Universal-Agent-Desktop/releases) · [Issues](https://github.com/olishoc/Universal-Agent-Desktop/issues) · [Roadmap](docs/ROADMAP.md)
+[Releases](https://github.com/olishoc/Universal-Agent-Desktop/releases) · [Issues](https://github.com/olishoc/Universal-Agent-Desktop/issues) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 
-**Before opening a project:** Code defaults to full access as your OS user. Click **Full access** to turn on approvals. Only open trusted projects. CLI providers use your own accounts and quotas.
+**Before opening a project:** Code mode defaults to full access as your OS user. Click **Full access** to turn on approvals. Only open trusted projects. CLI providers use your own accounts and quotas.
 
 ## Install
 
-**Windows x64 preview:** On Releases, look for [UAD-0.2.1-preview-windows-x64.zip](https://github.com/olishoc/Universal-Agent-Desktop/releases/download/v0.2.1/UAD-0.2.1-preview-windows-x64.zip) under Assets (not GitHub’s source archive). Compare `Get-FileHash .\UAD-0.2.1-preview-windows-x64.zip` with its `.sha256` file. Extract the entire ZIP, close any existing Pi Desktop instance and run `UAD\Pi Desktop.exe`. The preview is unsigned. A checksum verifies file integrity, not publisher identity. If no binary is listed, see Development below.
+**Windows x64 preview:** download `UAD-<version>-preview-windows-x64.zip` from the latest [release](https://github.com/olishoc/Universal-Agent-Desktop/releases) (under Assets), check it against the `.sha256` file, extract and run `Pi Desktop.exe`. The build is unsigned, so Windows SmartScreen may warn.
 
-**GitHub → chat:** In **Connections → Find and attach**, search public repositories, enter `owner/repo` to list open issues and pull requests, or paste a public issue or PR link. Select a result to add its description to your draft, not its diff. No GitHub token is required. Treat imported text as untrusted.
+## What it does
 
-## What's new in 0.2.1
-
-- **Auto effort:** use the reasoning menu to enable a local heuristic based on the request, attachments, recent failures and the model's supported levels. It does not change provider, and manual settings override it. No additional classification request is made.
-- **Recovery:** when a local provider stops with no visible output, UAD can continue once in the same session with reduced thinking. A successful subscription CLI turn that only reports completed tools may use one additional summary request against your plan. Interrupted streams are reported rather than blindly replayed.
-- **Preview:** Linux/WSL Code mode detects supported Playwright Chromium headless-shell installations and supplies a sandboxed screenshot command. No package installation is attempted by the probe.
+- **One thread, many models.** Switch between Pi SDK models (ChatGPT, API keys, local OpenAI-compatible servers) and subscription CLIs (Claude Code, Antigravity) mid-conversation. Tool calls, results and status look the same for every provider.
+- **Adaptive reasoning.** Choose **Auto**: reasoning effort is re-chosen before *every* model request inside a task. High for planning, failures and loops, lower for mechanical steps such as running the check after an edit.
+- **Token economy.** Terse prose, compact worker reports, folding of old tool output into recoverable references (`recall_output`), version deltas for re-read files, cache-stable system prompts and 3-tier cold decay for very long sessions.
+- **Teams.** Orchestrate (reviews and parallel implementation in Git worktrees by Claude Code, Antigravity or parallel local workers) or Supervisor (a second model advises only when asked). Apply or release worktrees with one click.
+- **Goals.** `/goal` runs rounds until the model reports DONE. `/explore` keeps planning new work until you stop it.
+- **Workspace.** Terminal, built-in browser (full screen, screenshot to chat), PDF/DOCX/XLSX/PPTX/EPUB attachments, clipboard screenshots, image gallery, YouTube transcripts, local semantic memory, artifacts and per-file diffs in the side panel.
 
 ## First launch
 
@@ -52,9 +53,9 @@ Start LM Studio (1234), Ollama (11434), llama.cpp (8080) or another compatible l
 ## Daily use
 
 - **Ctrl+K** searches actions, titles, paths and recent conversation text (3+ characters, bounded in-memory index). **Ctrl+F** filters messages in the open thread. The last 80 entries render initially; load earlier entries on demand. Pin, rename, archive/restore, refresh or filter the sidebar by folder. Archive only hides the entry in this app, not Pi's JSONL.
-- **Ctrl+N** new session, **Ctrl+B** sidebar, **Ctrl+L** focus, **Ctrl+,** settings, **Ctrl+/** shortcuts. Type `/` for commands. Enter sends, Shift+Enter inserts a line, Up recalls the last prompt in an empty composer, Esc stops generation or dismisses a panel. During generation Enter queues one text follow-up. Only one orchestrator run is active at once.
-- Paste, drop or select up to 12 UTF-8 text files or images (5 MiB per image, about 15 MB total). Click the Vision chip to filter models. Double-click a transcript image to fill the window; Escape closes it.
-- In a conversation, use the width button next to Agents to switch between standard and wide layouts. Completed turns show elapsed time and an expandable tool summary. Agents lists session artifacts from successful writes, edits and local Markdown links. It is not a filesystem monitor; unlinked shell output is not tracked. Estimated context is marked with ~.
+- **Ctrl+N** new session, **Ctrl+B** sidebar, **Ctrl+L** focus, **Ctrl+,** settings, **Ctrl+/** shortcuts. Type `/` for commands. Enter sends, Shift+Enter inserts a line, Up recalls the last prompt in an empty composer, Esc stops generation or dismisses a panel. During generation Enter queues follow-ups (FIFO, with files); Ctrl+Enter forces the message now.
+- Paste, drop or select up to 12 files: images (5 MiB each), PDF (50 MiB, page ranges), Office/OpenDocument/EPUB and text (10 MiB). Click the Vision chip to filter models. Double-click a transcript image to fill the window; Escape closes it.
+- In a conversation, use the width button next to Agents to switch between standard and wide layouts. Completed turns show elapsed time and an expandable tool summary. The side panel's **Artifacts** tab lists files from successful writes, edits and local Markdown links, with image previews. It is not a filesystem monitor; unlinked shell output is not tracked. Estimated context is marked with ~.
 - Supergoal: choose a round limit, optionally expand Schedule & limits, then press Ctrl+Enter. Click the round counter for history, other goals and controls. Pause before editing a goal, save, then resume.
 - Expand tool rows, copy code, branch from a reply or use the session menu to branch the current conversation, compact context or export Markdown. Branching copies conversation state, **not files**. Compaction makes a model request. Export contains user and assistant text, not the full tool log or image bytes. Inspect before sharing.
 - **Project memory** includes local semantic retrieval and editable notes per folder/engine. When enabled, relevant saved context can be sent to the selected model. Add notes or save a response, then choose whether to include notes in new requests. Notes are not independently summarized or uploaded in the background. Removing notes doesn't remove copies from past model requests or session files. Global personal instructions are in Settings → Workspace.

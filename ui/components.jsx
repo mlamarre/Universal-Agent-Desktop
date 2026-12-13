@@ -9,6 +9,10 @@ import {
   GitFork,
   Terminal,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
   BookOpen,
   ArrowUpRight,
   FilePenLine,
@@ -25,7 +29,7 @@ export const api = window.desktop.call;
 export const baseName = (p) => p?.split(/[\\/]/).filter(Boolean).at(-1) || p;
 export const pretty = (m) =>
   m?.id === "gpt-6.3-astra" ? "GPT-6.3 Astra" : m?.name || m?.id || "Connect model";
-export const agentNames = { claude: "Claude Code", agy: "Antigravity", gemini: "Gemini CLI" };
+export const agentNames = { claude: "Claude Code", agy: "Antigravity", gemini: "Gemini CLI", local: "Local parallel team" };
 const vendorLabel = { "claude-code": "Claude", antigravity: "Antigravity", anthropic: "Claude", google: "Gemini", openai: "GPT" };
 export const speaker = (provider) => vendorLabel[provider] || (String(provider || "").startsWith("desktop-") ? "Local" : "Agent");
 export const vendor = (provider = "") =>
@@ -50,19 +54,148 @@ const toolKind = (name = "", failed) =>
           : /web|browser|fetch|search_web|url|google/i.test(name)
             ? "web"
             : "read";
-export function Preview({ src, alt = '', ...props }) {
-  const [open, setOpen] = useState(false);
+export function Preview({ src, alt = '', localTarget = '', ...props }) {
+  const [gallery, setGallery] = useState(null);
+  const [idx, setIdx] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
+  const imgRef = useRef();
   const dialog = useRef();
-  useEffect(() => { if (open) dialog.current.showModal(); }, [open]);
-  return <>
-    <img {...props} src={src} alt={alt} title="Double-click to enlarge" tabIndex={0}
-      onDoubleClick={() => setOpen(true)} onKeyDown={e => { if (e.key === 'Enter') setOpen(true); }} />
-    {open && <dialog className="imageViewer" ref={dialog} aria-label="Image preview" onClose={() => setOpen(false)}
-      onClick={e => { if (e.target === dialog.current) dialog.current.close(); }}>
-      <img src={src} alt={alt} onDoubleClick={() => dialog.current.close()} />
-      <button aria-label="Close image" onClick={() => dialog.current.close()}><X /></button>
-    </dialog>}
-  </>;
+
+  const openGallery = () => {
+    const scope = imgRef.current?.closest?.(".thread") || document;
+    const nodes = [...scope.querySelectorAll("img[data-gallery-img]")].filter((el) => !el.closest(".missing"));
+    const items = nodes.map((el) => ({
+      src: el.getAttribute("src") || el.src,
+      alt: el.getAttribute("alt") || "",
+      target: el.dataset.localTarget || "",
+    }));
+    const start = Math.max(0, nodes.indexOf(imgRef.current));
+    setGallery(items.length ? items : [{ src, alt, target: localTarget }]);
+    setIdx(start);
+    setZoomed(false);
+  };
+
+  useEffect(() => {
+    if (!gallery) return;
+    const el = dialog.current;
+    if (el && !el.open) el.showModal();
+    const onKey = (e) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setIdx((i) => (i - 1 + gallery.length) % gallery.length);
+        setZoomed(false);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setIdx((i) => (i + 1) % gallery.length);
+        setZoomed(false);
+      } else if (e.key === "+" || e.key === "=") {
+        setZoomed(true);
+      } else if (e.key === "-" || e.key === "0") {
+        setZoomed(false);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [gallery]);
+
+  const current = gallery?.[idx];
+  const step = (delta) => {
+    if (!gallery || gallery.length < 2) return;
+    setIdx((i) => (i + delta + gallery.length) % gallery.length);
+    setZoomed(false);
+  };
+
+  return (
+    <>
+      <img
+        {...props}
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        data-gallery-img="1"
+        data-local-target={localTarget || undefined}
+        title="Click to open gallery"
+        tabIndex={0}
+        onClick={openGallery}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openGallery();
+          }
+        }}
+      />
+      {gallery && current && (
+        <dialog
+          className="imageViewer gallery"
+          ref={dialog}
+          aria-label="Image gallery"
+          onClose={() => setGallery(null)}
+          onClick={(e) => {
+            if (e.target === dialog.current) dialog.current.close();
+          }}
+        >
+          <div className="galleryBar">
+            <span className="galleryCount">
+              {idx + 1} / {gallery.length}
+            </span>
+            <span className="galleryCap ellipsis">{current.alt || baseName(current.target) || "Image"}</span>
+            {current.target && (
+              <button type="button" className="galBtn" title="Open file" onClick={() => openLocal(current.target, "external")}>
+                <ArrowUpRight size={15} />
+              </button>
+            )}
+            {current.target && (
+              <button type="button" className="galBtn" title="Show in folder" onClick={() => openLocal(current.target, "reveal")}>
+                <FolderOpen size={15} />
+              </button>
+            )}
+            <button type="button" className="galBtn" title={zoomed ? "Fit to screen" : "Zoom 100%"} onClick={() => setZoomed((z) => !z)}>
+              {zoomed ? <ZoomOut size={15} /> : <ZoomIn size={15} />}
+            </button>
+            <button type="button" className="galBtn" aria-label="Close image" onClick={() => dialog.current.close()}>
+              <X size={16} />
+            </button>
+          </div>
+          <div className={"galleryStage" + (zoomed ? " zoomed" : "")}>
+            {gallery.length > 1 && (
+              <button type="button" className="galNav prev" aria-label="Previous image" onClick={() => step(-1)}>
+                <ChevronLeft size={22} />
+              </button>
+            )}
+            <img
+              src={current.src}
+              alt={current.alt}
+              className={zoomed ? "zoomed" : ""}
+              onClick={() => setZoomed((z) => !z)}
+            />
+            {gallery.length > 1 && (
+              <button type="button" className="galNav next" aria-label="Next image" onClick={() => step(1)}>
+                <ChevronRight size={22} />
+              </button>
+            )}
+          </div>
+          {gallery.length > 1 && (
+            <div className="galleryStrip" role="list">
+              {gallery.map((item, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className={"galThumb" + (i === idx ? " active" : "")}
+                  title={item.alt || `Image ${i + 1}`}
+                  onClick={() => {
+                    setIdx(i);
+                    setZoomed(false);
+                  }}
+                >
+                  <img src={item.src} alt="" loading="lazy" />
+                </button>
+              ))}
+            </div>
+          )}
+        </dialog>
+      )}
+    </>
+  );
 }
 function Pictures({ list }) {
   if (!list?.length) return null;
@@ -280,7 +413,7 @@ export async function openLocal(target, how = "open") {
     else if (r?.done === "revealed" && how !== "reveal")
       toast("Shown in Explorer: programs and scripts from a chat are never run directly.");
   } catch (e) {
-    toast(e.message);
+    toast(String(e?.message || e).replace(/^Error invoking remote method .*?: Error: /, ""));
   }
 }
 function LocalLink({ target, children }) {
@@ -357,6 +490,7 @@ const mdComponents = {
           <Preview
             src={pictureURL(target)}
             alt={alt || ""}
+            localTarget={target}
             loading="lazy"
             onError={(e) => e.currentTarget.parentElement.classList.add("missing")}
           />
@@ -495,7 +629,8 @@ export const Transcript = memo(function Transcript({ rows, stream, busy, fork, n
         const final = turn.end === row && !turn.running;
         const duration = final && elapsed(turn);
         if (folded && !final && row.calls?.length && !row.body && !row.error && !row.images) return null;
-        const rulesAt = user && !find ? (row.body || "").lastIndexOf("\n\nSupergoal protocol (Pi Desktop runs you in rounds") : -1;
+        const bodyText = row.body || "";
+        const rulesAt = user && !find ? Math.max(bodyText.lastIndexOf("\n\nSupergoal protocol (Pi Desktop runs you in rounds"), bodyText.startsWith("Supergoal round ") ? bodyText.indexOf("\n") : -1) : -1;
         if (
           find &&
           !`${row.body} ${row.calls?.map((c) => c.name + " " + c.args + " " + turn.results.get(c.id)?.body)}`
@@ -549,6 +684,7 @@ export const Transcript = memo(function Transcript({ rows, stream, busy, fork, n
                   <div className="byline">
                     <span className={"spark " + (row.provider || "")} />
                     {speaker(row.provider)} <span>{row.model}</span>
+                    {row.inference && <span title={`${row.inference.reason} · ${row.inference.ms} ms · ${row.inference.omitted} characters omitted`}>· {row.inference.level} · #{row.inference.step}</span>}
                   </div>
                 )}
                 {row.body && <Rich text={find ? row.body : row.body.replace(/\n+SUPERGOAL:\s*(DONE|WAIT|BLOCKED|CONTINUE)\b([^\n]*)\s*$/i, (_, state, detail) => `\n\n*${state[0]}${state.slice(1).toLowerCase()}${detail}*`)} />}

@@ -94,6 +94,7 @@ export function verdict(row) {
 // Check both when scheduling and at actual dispatch (sleep, restart or a busy queue can delay it).
 export function stopReason(goal, at = Date.now()) {
   if (goal.stopAt && at >= goal.stopAt) return "No more rounds before the stop time.";
+  if (goal.persistent && (!goal.maxRounds || goal.maxRounds <= 0)) return "";
   const cap = goal.maxRounds || 40;
   return (goal.round || 0) >= cap ? `Reached ${cap} rounds.` : "";
 }
@@ -111,6 +112,14 @@ function schedule(goal, outcome, now) {
   const out = { errors: outcome.kind === "error" ? (goal.errors || 0) + 1 : 0, note: outcome.note || "" };
   switch (outcome.kind) {
     case "done":
+      if (goal.persistent) {
+        return {
+          ...out,
+          state: pause ? "sleeping" : "ready",
+          wakeAt: now + pause,
+          note: `Cycle finished (${outcome.note || "milestone"}) — planning next angle`,
+        };
+      }
       return { ...out, state: "done" };
     case "blocked":
       return { ...out, state: "blocked" };
@@ -145,16 +154,24 @@ export function modelFor(goal, now = Date.now()) {
 }
 
 export function protocol(goal, round, outcome) {
-  const rules = `Supergoal protocol (Pi Desktop runs you in rounds and wakes you up again; you keep the same session and files):
-- Work in solid steps. Each round, make real progress, verify it, then stop.
-- Long jobs (simulations, meshing, training, builds over ~2 minutes): start them in the background with output written to a log file in the project, note the log path, and end the round with WAIT. Do not sit in a loop polling.
-- Keep a short progress log in SUPERGOAL.md at the project root: what is done, what is running, what is next. Read it at the start of every round.
-${goal.orchestration ? "- Delegate independent pieces to workers with implement_parallel (one task per subfolder when the project has no Git) and review their results before relying on them.\n" : ""}- Never spend money, publish, delete large data or take physical actions. If one of those is required, end with BLOCKED.
-- End EVERY turn with exactly one final line, one of:
-  SUPERGOAL: CONTINUE — <the next step>
+  const exploreNote = goal.persistent
+    ? `\n- PERSISTENT EXPLORER MODE: NEVER stop or emit DONE. After completing any milestone, immediately invent a new angle, try a different method, benchmark or stress-test your work, inspect rendered output with Chromium screenshots + image vision (read .png/.jpg), explore new mediums/docs/YouTube if helpful, critique your own output, and push the work further. Only emit BLOCKED if user permission, money, deletion or physical action is strictly required.`
+    : "";
+  const endLines = goal.persistent
+    ? `  SUPERGOAL: CONTINUE — <the next bold step or new experiment>
+  SUPERGOAL: WAIT <minutes> — <what you are waiting for and where its log is>
+  SUPERGOAL: BLOCKED — <the decision or permission only the user can give>`
+    : `  SUPERGOAL: CONTINUE — <the next step>
   SUPERGOAL: WAIT <minutes> — <what you are waiting for and where its log is>
   SUPERGOAL: DONE — <what was achieved and how it was verified>
   SUPERGOAL: BLOCKED — <the decision or information only the user can give>`;
+  const rules = `Supergoal protocol (Pi Desktop runs you in rounds and wakes you up again; you keep the same session and files):
+- Work in solid steps. Each round, make real progress, verify it, then stop.
+- Long jobs (simulations, meshing, training, builds over ~2 minutes): start them in the background with output written to a log file in the project, note the log path, and end the round with WAIT. Do not sit in a loop polling.
+- Keep a short progress log in SUPERGOAL.md at the project root: what is done, what is running, what is next. Read it at the start of every round.${exploreNote}
+${goal.orchestration ? "- Delegate independent pieces to workers with implement_parallel (one task per subfolder when the project has no Git) and review their results before relying on them.\n" : ""}- Never spend money, publish, delete large data or take physical actions. If one of those is required, end with BLOCKED.
+- End EVERY turn with exactly one final line, one of:
+${endLines}`;
   if (round <= 1) return `${goal.goal.trim()}\n\n${rules}`;
   const why =
     outcome?.kind === "wait"
@@ -163,10 +180,15 @@ ${goal.orchestration ? "- Delegate independent pieces to workers with implement_
         ? "The previous attempt hit a usage limit; that has cleared. Pick up exactly where you stopped."
         : outcome?.kind === "error"
           ? `The previous round failed (${outcome.note}). Recover and carry on.`
-          : outcome?.note
-            ? `Your planned next step: ${outcome.note}`
-            : "Carry on.";
-  return `Supergoal round ${round}. ${why}\n\nGoal: ${goal.goal.trim()}\n\n${rules}`;
+          : outcome?.kind === "done" && goal.persistent
+            ? `Previous milestone completed (${outcome.note || "done"}). Persistent Explorer is active: do NOT stop — invent a new plan, try a fresh angle (visual/image-vision check, benchmarks, new tools or edge cases) and keep improving.`
+            : outcome?.note
+              ? `Your planned next step: ${outcome.note}`
+              : "Carry on.";
+  // Same session already has the full goal & protocol from Round 1; keep follow-up rounds compact.
+  const brief = goal.goal.trim().split("\n")[0].slice(0, 180);
+  const persistentTail = goal.persistent ? " Never emit DONE; try new angles, visuals/vision checks or experiments." : "";
+  return `Supergoal round ${round}. ${why}\nGoal: ${brief}\nUpdate SUPERGOAL.md and end with one line: SUPERGOAL: ${goal.persistent ? "CONTINUE | WAIT <min> | BLOCKED" : "CONTINUE | WAIT <min> | DONE | BLOCKED"} — <summary>.${persistentTail}`;
 }
 
 export function describe(goal, now = Date.now()) {

@@ -81,5 +81,5 @@ test("updates are accepted only with a valid release signature", () => {
 test("a cancelled CLI turn never starts, and oversized Antigravity handoffs are refused", () => {
   const base = { id: "default", level: "off", mode: "code", cwd: tmpdir(), system: "", on() {} };
   assert.throws(() => runTurn({ ...base, provider: "claude-code", prompt: "hi", signal: AbortSignal.abort() }), { name: "AbortError" });
-  assert.throws(() => runTurn({ ...base, provider: "antigravity", prompt: "x".repeat(140000) }), /argument limit|not found/);
+  assert.throws(() => runTurn({ ...base, provider: "antigravity", prompt: "x".repeat(280000) }), /prompt budget|not found/);
 });

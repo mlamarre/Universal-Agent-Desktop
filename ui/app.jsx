@@ -54,6 +54,7 @@ import {
   Settings,
   FileCode2,
   SendHorizontal,
+  Zap,
 } from "lucide-react";
 import {
   api,
@@ -72,12 +73,14 @@ import {
 import { Inspector, Settings as SettingsView } from "./panels";
 import './style.css';
 import {useJobs} from './jobs';
-import { Connections, Dock, Light, Activity, Deck, Readout, vendorOf } from "./workspace";
+import { Connections, Dock, Light, Activity, Deck, Readout, vendorOf, refreshQuota } from "./workspace";
+import { hibernationState } from "./hibernate.mjs";
 import { Globe, Blocks, ShieldOff, Workflow, Sparkles, RotateCcw } from "lucide-react";
 import './light.css';
 import './finish.css';
 import './focus.css';
-import { effortFor } from './effort.mjs';
+import { documentFile, attachmentPrompt } from './documents.js';
+import { effortFor, presetFor } from './effort.mjs';
 import { contextUsage } from './session-view.mjs';
 import {Filament,RunPulse} from './optics';
 import { useSupergoals, SupergoalStrip, SupergoalDialog } from "./supergoals";
@@ -136,6 +139,8 @@ const presets = [
 ];
 const shortcuts = [
   ["/continue", "Continue the interrupted turn"],
+  ["/goal", "Normal goal: finish and verify in rounds", "supergoal"],
+  ["/explore", "Persistent explorer: never stop, keep trying new angles", "explore"],
   ["/supergoal", "Work toward a goal in rounds, across usage limits", "supergoal"],
   ['/model','Choose model','models'],
   ['/terminal','Open shell'],['/browser','Preview a page'],['/connections','Apps and services','connections'],
@@ -146,6 +151,10 @@ const shortcuts = [
   ["/memory", "Project notes"],
   ["/prompts", "Open prompt library", "library"],
   ["/compact", "Summarize older messages", "compact"],
+  ["/fast", "Switch to fast, low-usage model/effort"],
+  ["/balanced", "Switch to balanced model/effort"],
+  ["/deep", "Switch to deep reasoning model/effort"],
+  ["/hibernate", "Hibernate now and unload idle local model"],
   ["/settings", "Connect providers", "settings"],
   ["/help", "Keyboard shortcuts", "keys"],
 ];
@@ -156,6 +165,7 @@ const defaults = {
   serif: false,
   reduce: false,
   drafts: true,
+  hibernate: true,
   instructions: "",
   level:'auto',mode:'code',
 };
@@ -214,6 +224,7 @@ function App() {
     [modal, setModal] = useState(null),
     [powerAction, setPowerAction] = useState(''),
     [toast, setToast] = useState(""),
+    [warmCli, setWarmCli] = useState(0),
     [error, setError] = useState(""),
     [focused, setFocused] = useState(false),
     [showArchived, setShowArchived] = useState(false),
@@ -221,6 +232,7 @@ function App() {
   const [slashIndex, highlight] = useState(0);
   const [text, setText] = useState(""),
     [files, setFiles] = useState([]),
+    [reading,setReading]=useState(''),
     [dock,setDock]=useState(''),[terminal,setTerminal]=useState(null),[browserUrl,setBrowserUrl]=useState(''),[access,setAccess]=useState({}),[team,setTeam]=useState(''),
     [approvals, setApprovals] = useState([]),
     [loginTask,setLoginTask]=useState(''),
@@ -230,6 +242,7 @@ function App() {
     [atBottom, setAtBottom] = useState(true),
     [flash, setFlash] = useState(0),
     [memCount, setMemCount] = useState(0);
+  const attachmentJob=useRef(null);
   const input = useRef(),
     fileInput = useRef(),
     scroll = useRef(),
@@ -288,8 +301,8 @@ function App() {
     }
     setHistory((prev) => [entry, ...prev.filter((i) => i.id !== item.id)]);
   };
-  const jobs=useJobs({setCurrent,putCard,toastMsg,setError,notify:prefs.notify,draftId,backend,persist});
-  const active=jobs.active,busy=!!active,current=active?.snapshot||baseSession,status=active?.status,stream=active?.stream||'',reviews=active?.reviews||{},tools=active?.tools||[],queue=active?.queue?.prompt||'',stop=()=>jobs.stop();
+  const jobs=useJobs({setCurrent,putCard,toastMsg,setError,notify:prefs.notify,draftId,backend,persist,restoreDraft:(txt,attached)=>{if(txt)updateDraft(text?txt+'\n\n'+text:txt);if(attached?.length)setFiles(prev=>[...attached,...prev].slice(0,12));}});
+  const active=jobs.active,busy=!!active,current=active?.snapshot||baseSession,status=active?.status,stream=active?.stream||'',reviews=active?.reviews||{},tools=active?.tools||[],queues=active?.queues||[],forced=active?.forced||null,stop=()=>jobs.stop();
   // Supergoal rounds reuse the normal run path with explicit options; see ui/supergoals.jsx.
   async function runRound(goal, prompt, key, canLaunch) {
     const chosen = info?.models.find((m) => m.key === key);
@@ -310,7 +323,7 @@ function App() {
       cwd: goal.cwd,
       mode: goal.mode || "code",
       model: key,
-      level: effort,
+      level: effort, adaptive: goal.level === 'auto', lean:prefs.lean!==false, optimize: prefs.optimize !== false,
       ask: prefs.ask === true,
       orchestration: !!goal.orchestration && !chosen.cli,
       supervisor: !chosen.cli && goal.supervisor !== key ? goal.supervisor : undefined,
@@ -345,15 +358,88 @@ function App() {
     if (j) {
       resetView(j.snapshot, j.opts.cwd);
       jobs.focus(j);
-      setSelected(j.opts.model); setLevel(j.opts.level); setMode(j.opts.mode);
+      setSelected(j.opts.model); setLevel(j.opts.adaptive?'auto':j.opts.level); setMode(j.opts.mode);
       setTeam(j.opts.supervisor || (j.opts.orchestration ? 'orchestrate' : ''));
     } else if (g.id) open({ id: g.id });
   };
   const [clock, setClock] = useState(Date.now());
+  const [hibernating, setHibernating] = useState(false);
+  const manualSleep = useRef(false);
+  const lastActivity = useRef(Date.now());
+  const activeCount = jobs.all.length;
+  const prevActive = useRef(0);
   useEffect(() => {
-    const t = setInterval(() => setClock(Date.now()), 30000);
+    if (prevActive.current > 0 && activeCount === 0) refreshQuota();
+    prevActive.current = activeCount;
+  }, [activeCount]);
+  useEffect(() => {
+    if (connection === "ready" && info)
+      api("hibernate", { idleMinutes: prefs.hibernate !== false ? 8 : 0 }).catch(() => {});
+  }, [connection, info, prefs.hibernate]);
+  useEffect(() => {
+    let timer = null;
+    const evaluate = () => {
+      clearTimeout(timer);
+      timer = null;
+      const st = hibernationState({
+        enabled: prefs.hibernate !== false,
+        activeJobs: activeCount,
+        hidden: document.hidden,
+        focused: document.hasFocus(),
+        sinceActivity: Date.now() - lastActivity.current,
+        manual: manualSleep.current,
+      });
+      setHibernating((prev) => {
+        if (prev && !st.sleeping) setClock(Date.now());
+        return st.sleeping;
+      });
+      if (st.nextCheckMs != null) timer = setTimeout(evaluate, st.nextCheckMs);
+    };
+    const touch = () => {
+      manualSleep.current = false;
+      lastActivity.current = Date.now();
+      evaluate();
+    };
+    const onVis = () => {
+      if (!document.hidden) manualSleep.current = false;
+      lastActivity.current = Date.now();
+      evaluate();
+    };
+    evaluate();
+    addEventListener("pointerdown", touch, { passive: true });
+    addEventListener("keydown", touch, { passive: true });
+    addEventListener("focus", touch);
+    addEventListener("blur", evaluate);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearTimeout(timer);
+      removeEventListener("pointerdown", touch);
+      removeEventListener("keydown", touch);
+      removeEventListener("focus", touch);
+      removeEventListener("blur", evaluate);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [prefs.hibernate, activeCount]);
+  const hibernateNow = useCallback(() => {
+    if (activeCount > 0) return toastMsg("Finish active tasks before hibernating");
+    manualSleep.current = true;
+    setHibernating(true);
+    api("hibernate", { unloadLocal: true, closeCli: true })
+      .then((r) => {
+        const parts = ["Hibernating"];
+        if (r?.closedCli) parts.push(`closed ${r.closedCli} warm CLI`);
+        if (r?.unloaded) parts.push(`unloaded ${r.unloaded.split("/").pop()}`);
+        toastMsg(parts.join(" · "));
+      })
+      .catch(() => toastMsg("Hibernating"));
+  }, [activeCount, toastMsg]);
+  useEffect(() => {
+    if (hibernating) return;
+    const t = setInterval(() => {
+      if (!document.hidden) setClock(Date.now());
+    }, 30000);
     return () => clearInterval(t);
-  }, []);
+  }, [hibernating]);
   const welcome=!busy&&!current.rows.length;
   renderBase.cwd = current.cwd || cwd;
   useEffect(() => {
@@ -365,9 +451,42 @@ function App() {
     };
     addEventListener("pi:toast", onToast);
     addEventListener("pi:browse", onBrowse);
+    const onGlobalPaste = (e) => {
+      if (e.target?.closest?.("input,textarea")) return;
+      const dt = e.clipboardData;
+      const dropped = [...(dt?.files || [])];
+      if (!dropped.length && dt?.items) {
+        for (const item of dt.items) {
+          if (item.kind === "file") {
+            const f = item.getAsFile();
+            if (f) dropped.push(f);
+          }
+        }
+      }
+      if (dropped.length) {
+        e.preventDefault();
+        attach(dropped);
+        return;
+      }
+      const plain = dt?.getData?.("text/plain") || "";
+      if (!plain) {
+        api("clipboardImage")
+          .then((img) => {
+            if (!img?.data) return;
+            setFiles((prev) =>
+              prev.length >= 12
+                ? (toastMsg("Attach up to 12 files per message"), prev)
+                : [...prev, { name: img.name, image: { type: "image", mimeType: img.mimeType, data: img.data } }],
+            );
+          })
+          .catch(fail);
+      }
+    };
+    addEventListener("paste", onGlobalPaste);
     return () => {
       removeEventListener("pi:toast", onToast);
       removeEventListener("pi:browse", onBrowse);
+      removeEventListener("paste", onGlobalPaste);
     };
   }, [toastMsg]);
   const slash =
@@ -378,6 +497,15 @@ function App() {
     updateDraft("");
     if (dialog) show(dialog);
     else if (cmd === "/continue") resume();
+    else if (cmd === "/fast" || cmd === "/balanced" || cmd === "/deep") {
+      const p = presetFor(info?.models || [], selected, cmd.slice(1));
+      if (p) {
+        setSelected(p.model);
+        setLevel(p.level);
+        toastMsg(`${cmd.slice(1)} · ${p.model.split("/").pop()}${p.level && p.level !== "off" ? " · " + p.level : ""}`);
+      }
+    }
+    else if (cmd === "/hibernate") hibernateNow();
     else if(cmd==='/terminal'||cmd==='/browser')openDock(cmd.slice(1));
     else if (cmd === '/memory' || cmd === '/team') setTab(cmd === "/team" ? "Agents" : "Memory");
     else setMode(cmd.slice(1));
@@ -396,6 +524,7 @@ function App() {
     setCurrent(item);
     setProject(read("project:" + engine + ":" + where, newProject));
     loadDraft(item, where, engine);
+    attachmentJob.current=null;setReading('');
     setFiles([]);
     setError("");
     setFind(null);
@@ -448,7 +577,7 @@ function App() {
     }
   }
   function selectModel(key) {
-    if(active){active.nextModel=key;if(active.queue){active.queue.opts={...active.queue.opts,model:key,supervisor:!info.models.find(m=>m.key===key)?.cli && key!==supervisor?.key ? supervisor?.key : undefined,orchestration:!info.models.find(m=>m.key===key)?.cli&&orchestration};}toastMsg('Model changed for the next message. The running turn keeps its model.');}
+    if(active){active.nextModel=key;jobs.updateQueued(o=>({...o,model:key,supervisor:!info.models.find(m=>m.key===key)?.cli && key!==supervisor?.key ? supervisor?.key : undefined,orchestration:!info.models.find(m=>m.key===key)?.cli&&orchestration}));toastMsg('Model changed for the next message. The running turn keeps its model.');}
     if(info.models.find(m=>m.key===key)?.cli)setOrchestration(false);
     setSelected(key);
     persist("model:" + backend, key);
@@ -484,7 +613,11 @@ function App() {
         case "answered":
           setApprovals((prev) => prev.filter((a) => a.id !== data));
           break;
+        case "warmCli":
+          setWarmCli(Number(data) || 0);
+          break;
         case "offline":
+          setWarmCli(0);
           setConnection("error");
           setProblem(data);
           setModal(null);
@@ -548,7 +681,7 @@ function App() {
   async function open(item) {
     const token=++requestId.current;
     const live=jobs.lookup(item.id);
-    if(live){resetView(live.snapshot,live.opts.cwd);jobs.focus(live);setMode(live.opts.mode);setSelected(live.nextModel||live.opts.model);setLevel(live.opts.level);setTeam(live.opts.supervisor || (live.opts.orchestration ? 'orchestrate' : ''));return;}
+    if(live){resetView(live.snapshot,live.opts.cwd);jobs.focus(live);setMode(live.opts.mode);setSelected(live.nextModel||live.opts.model);setLevel(live.opts.adaptive?'auto':live.opts.level);setTeam(live.opts.supervisor || (live.opts.orchestration ? 'orchestrate' : ''));return;}
     try {
       const loaded = await api("load", { id: item.id });
       if(token!==requestId.current)return;
@@ -648,9 +781,14 @@ function App() {
     }
   }
   async function attach(list) {
+    if(attachmentJob.current)return toastMsg('Wait for the current document to finish.');
+    const token=attachmentJob.current={};
+    const progress=value=>{if(attachmentJob.current===token)setReading(value);};
     try {
       const added = [];
       for (const file of list) {
+        if(attachmentJob.current!==token)return;
+        progress(file.name);
         if (files.length + added.length >= 12) throw Error('Attach up to 12 files per message');
         if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
           if (file.size > 5 * 1024 * 1024) throw Error("Image limit is 5 MiB");
@@ -662,20 +800,19 @@ function App() {
           });
           added.push({ name: file.name, image: { type: "image", mimeType: file.type, data } });
         } else {
-          if (file.size > 200000) throw Error("Text file limit is 200 KB");
-          const body = await file.text();
-          if (body.includes("\0") || body.includes("�")) throw Error("Attach UTF-8 text or an image");
-          added.push({ name: file.name, body });
+          added.push(await documentFile(file,progress));
         }
       }
-      setFiles(prev => [...prev, ...added]);
+      if(attachmentJob.current===token)setFiles(prev => [...prev, ...added]);
     } catch (e) {
-      fail(e);
-    }
+      if(attachmentJob.current===token)fail(e);
+    } finally {if(attachmentJob.current===token){attachmentJob.current=null;setReading('');}}
   }
-  async function send({ compact = false, queued, using, session, where } = {}) {
-    if (!queued && !compact && /^\/supergoal(\s|$)/i.test(text.trim())) {
-      show("supergoal", { goal: text.trim().replace(/^\/supergoal\s*/i, "") });
+  async function send({ compact = false, queued, using, session, where, force = false } = {}) {
+    if(attachmentJob.current&&!queued)return toastMsg('Reading document…');
+    if (!queued && !compact && /^\/(supergoal|goal|explore)(\s|$)/i.test(text.trim())) {
+      const m = text.trim().match(/^\/(supergoal|goal|explore)\s*([\s\S]*)$/i);
+      show(m[1].toLowerCase() === "explore" ? "explore" : "supergoal", { goal: m[2].trim(), kind: m[1].toLowerCase() });
       return;
     }
     const base = session || current,
@@ -683,13 +820,9 @@ function App() {
       proj = where && where !== cwd ? read("project:" + backend + ":" + where, newProject) : project;
     const chosen = using ? info.models.find((m) => m.key === using) : model;
     const attached = queued ? [] : files;
-    if (busy && (compact || queue || attached.length || !(queued || text).trim())) return;
+    if (busy && (compact || (!(queued || text).trim() && !attached.length))) return;
     if (!chosen) {
       show(info.models.length ? "models" : "settings");
-      return;
-    }
-    if (compact && chosen.cli) {
-      toastMsg("Compaction needs a Pi model. Subscription CLIs keep their own context.");
       return;
     }
     const message = queued || text;
@@ -701,12 +834,8 @@ function App() {
       toastMsg(chosen.cli ? "Save the image in the project and mention its path — CLI models read files." : "Choose a vision model or remove the image.");
       return;
     }
-    const prompt = [
-      message.trim() || "Please examine the attached files.",
-      ...attached
-        .filter((f) => !f.image)
-        .map((f) => `--- Attached file: ${f.name} ---\n${f.body}\n--- End attachment ---`),
-    ].join("\n\n");
+    let prompt;
+    try{prompt=attachmentPrompt(message,attached,chosen);}catch(e){return toastMsg(e.message);}
     if (!compact && prompt.length > 350000) {
       toastMsg("Attachments and message exceed 350,000 characters.");
       return;
@@ -717,7 +846,7 @@ function App() {
       cwd: dir,
       mode,
       model: chosen.key,
-      level: effort,
+      level: effort, adaptive: level === 'auto', lean:prefs.lean!==false, optimize: prefs.optimize !== false,
       ask: prefs.ask === true,
       orchestration: !where && orchestration && !chosen.cli,
       supervisor: !where && !compact && canSupervise && !chosen.cli && chosen.key !== supervisor?.key ? supervisor?.key : undefined,
@@ -734,8 +863,13 @@ function App() {
       compact,
     };
     if (busy) {
-      jobs.enqueue(prompt, opts);
-      if (!queued) updateDraft("");
+      const ok = force
+        ? jobs.forceNow(prompt, opts, message, attached)
+        : jobs.enqueue(prompt, opts, message, attached);
+      if (ok && !queued) {
+        updateDraft("");
+        setFiles([]);
+      }
       return;
     }
     requestId.current++;follow.current=true;setFind(null);setError('');
@@ -872,8 +1006,8 @@ function App() {
   const reduceForLocal = prefs.reduce || jobs.all.some(j => j.opts?.model?.startsWith('swift/'));
   const usage = contextUsage(current, runningModel, busy);
   const totals = current.rows.reduce(
-    (s,r)=>({tokens:s.tokens+(r.tokens||0),cost:s.cost+(r.cost||0),input:s.input+(r.meter?.input||0),hit:s.hit+(r.meter?.cacheRead||0),write:s.write+(r.meter?.cacheWrite||0),output:s.output+(r.meter?.output||0)}),
-    {tokens:0,cost:0,input:0,hit:0,write:0,output:0},
+    (s,r)=>({calls:s.calls+Number(!!r.inference),omitted:s.omitted+(r.inference?.omitted||0),reasoning:s.reasoning+(r.inference?.reasoning||0),tokens:s.tokens+(r.tokens||0),cost:s.cost+(r.cost||0),input:s.input+(r.meter?.input||0),hit:s.hit+(r.meter?.cacheRead||0),write:s.write+(r.meter?.cacheWrite||0),output:s.output+(r.meter?.output||0)}),
+    {calls:0,omitted:0,reasoning:0,tokens:0,cost:0,input:0,hit:0,write:0,output:0},
   );
   const scrolled = (e) => {
     const el = e.currentTarget;
@@ -938,6 +1072,7 @@ function App() {
               "Focus composer": "Ctrl L",
               Settings: "Ctrl ,",
               "Send or queue": "Enter",
+              "Force send (interrupt)": "Ctrl+Enter",
               "New line": "Shift Enter",
               "Stop or dismiss": "Esc",
               Shortcuts: "Ctrl /",
@@ -1035,9 +1170,11 @@ function App() {
           activeLevel,
         );
       case "supergoal":
+      case "explore":
         return (
           <SupergoalDialog
             initial={modal.goal ?? text.trim()}
+            initialPersistent={modal === "explore" || modal?.kind === "explore"}
             effort={level} supervisor={supervisor?.key}
             occupied={supergoals.goals.some(g => g.id && g.id === current.id && g.state !== 'done')}
             models={info.models}
@@ -1240,7 +1377,7 @@ function App() {
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        if (!modal && !busy) attach([...e.dataTransfer.files]);
+        if (!modal && e.dataTransfer?.files?.length) attach([...e.dataTransfer.files]);
       }}
     >
       <Light
@@ -1249,6 +1386,7 @@ function App() {
         dark={dark}
         flash={flash}
         live={prefs.live}
+        hibernating={hibernating}
         source={vendorOf(info.models.find((m) => m.key === active?.opts.model) || model) || "none"}
       />
       {sidebar && (
@@ -1370,7 +1508,7 @@ function App() {
                 : "Full access: the agent acts without asking. Click to require approvals."
             }
             aria-pressed={!!prefs.ask}
-            onClick={()=>{const ask=!prefs.ask;change({ask});api('guard',{ask}).catch(fail);for(const j of jobs.all){if(j.queue)j.queue.opts.ask=ask;}toastMsg(ask?'Approvals on for new tool calls. Already running commands and CLI turns continue.':'Full access · commands and edits run as your user.');}}
+            onClick={()=>{const ask=!prefs.ask;change({ask});api('guard',{ask}).catch(fail);jobs.updateQueued(o=>({...o,ask}),true);toastMsg(ask?'Approvals on for new tool calls. Already running commands and CLI turns continue.':'Full access · commands and edits run as your user.');}}
           >
             <Iris closed={prefs.ask} />
             <span>{prefs.ask ? "Approvals" : "Full access"}</span>
@@ -1417,7 +1555,7 @@ function App() {
             {project.agents.length > 0 && <b>{project.agents.length}</b>}
           </button>
           {!welcome && <IconButton label={prefs.wideChat ? 'Standard conversation width' : 'Widen conversation'} aria-pressed={!!prefs.wideChat} onClick={() => change({wideChat: !prefs.wideChat})}><ChevronsLeftRight /></IconButton>}
-          <IconButton label="Changes and project panel" onClick={() => setTab(tab ? "" : "Changes")}>
+          <IconButton label="Changes and project panel" onClick={() => setTab(tab ? "" : "Overview")}>
             <PanelRight />
           </IconButton>
         </header>
@@ -1439,7 +1577,7 @@ function App() {
             )}
             {welcome ? (
               <div className="intro">
-                <Filament dark={dark} still={reduceForLocal} live={prefs.live} workers={orchestration?project.agents.length:0}/>
+                <Filament dark={dark} still={reduceForLocal} live={prefs.live} hibernating={hibernating} workers={orchestration?project.agents.length:0}/>
                 <p className="whisper">
                   {history.some((s) => s.stalled && !archived.includes(s.id))
                     ? "Where were we?"
@@ -1468,7 +1606,7 @@ function App() {
             )}
             <div className="writer" data-lamp="rest">
               <SupergoalStrip session={current.id} activeKey={active?.tag} goals={supergoals.goals} actions={supergoals} open={openGoal} stopRun={stopGoal} now={clock} />
-              {active&&<RunPulse job={active} model={info.models.find(m=>m.key===active.opts.model)} open={()=>setTab('Agents')}/>}
+              {active&&<RunPulse job={active} model={info.models.find(m=>m.key===active.opts.model)} open={()=>setTab('Overview')}/>}
               {!welcome && !atBottom && (
                 <button
                   className="jump"
@@ -1489,19 +1627,48 @@ function App() {
                   </IconButton>
                 </div>
               )}
-              {queue && (
-                <div className="queue row">
-                  <Clock3 />
-                  <span className="ellipsis">Queued · {queue}</span>
-                  <IconButton
-                    label="Return queued message to draft"
-                    onClick={() => {
-                      compose(queue);
-                      jobs.clearQueue();
-                    }}
-                  >
-                    <X />
-                  </IconButton>
+              {(forced || queues.length > 0) && (
+                <div className="queueStack">
+                  {forced && (
+                    <div className="queue row forced">
+                      <Zap />
+                      <span className="ellipsis">Sending now · {forced.label}</span>
+                    </div>
+                  )}
+                  {queues.map((q, idx) => (
+                    <div className="queue row" key={q.id}>
+                      <Clock3 />
+                      <span className="ellipsis">
+                        {queues.length > 1 ? `Queued #${idx + 1} · ` : "Queued · "}
+                        {q.label}
+                      </span>
+                      <button
+                        type="button"
+                        className="forceBtn"
+                        title="Interrupt current turn and send this now"
+                        onClick={() => jobs.forceNow(q.prompt, q.opts, q.display, q.files, q.id)}
+                      >
+                        <Zap size={12} />
+                        Now
+                      </button>
+                      <IconButton
+                        label="Return queued message to draft"
+                        onClick={() => {
+                          const item = jobs.removeQueue(q.id);
+                          if (item?.display) compose(item.display);
+                          if (item?.files?.length) setFiles((prev) => [...prev, ...item.files].slice(0, 12));
+                        }}
+                      >
+                        <Pencil />
+                      </IconButton>
+                      <IconButton
+                        label="Remove queued message"
+                        onClick={() => jobs.removeQueue(q.id)}
+                      >
+                        <X />
+                      </IconButton>
+                    </div>
+                  ))}
                 </div>
               )}
               {slash.length > 0 && focused && (
@@ -1526,6 +1693,8 @@ function App() {
               )}
               <div className={"composer " + (focused ? "focused" : "")} data-glass="84">
                 {flash > 0 && <i key={flash} className="beam" />}
+                {reading&&<small className="ellipsis" role="status">Reading locally · {reading}</small>}
+                {files.some(f=>f.pages)&&<div style={{maxHeight:115,overflow:'auto'}}>{files.map((f,i)=>f.pages&&<label className="row" key={i} style={{fontSize:12,padding:'4px 10px'}}><span className="ellipsis grow">{f.name} · {f.pages.length} {f.unit} · {f.pages.reduce((n,s)=>n+s.length,0).toLocaleString()} chars</span>{f.unit==='pages'&&<small>Text only</small>}{f.pages.length>1&&<input style={{width:115,padding:4}} className="field" aria-label={`${f.name} ${f.unit}`} placeholder={`All ${f.unit} · 1-${f.pages.length}`} value={f.range} onChange={e=>{const range=e.target.value;setFiles(prev=>prev.map((a,j)=>i===j?{...a,range}:a));}}/>}</label>)}</div>}
                 {files.length > 0 && (
                   <div className="files">
                     {files.some(f => f.image) && <button className="vision" onClick={() => show('vision')}><Image />{files.filter(f => f.image).length} · {model?.vision ? 'Vision' : 'Choose vision model'}</button>}
@@ -1552,7 +1721,7 @@ function App() {
                   onBlur={() => setFocused(false)}
                   placeholder={
                     busy
-                      ? "Type a follow-up to queue…"
+                      ? "Type a follow-up (Enter to queue · Ctrl+Enter to force send now)…"
                       : mode === "chat"
                         ? "Ask anything…"
                         : mode === "code"
@@ -1560,9 +1729,34 @@ function App() {
                           : "Explore, plan, or explain…"
                   }
                   onPaste={(e) => {
-                    if (e.clipboardData.files.length && !busy) {
+                    const dt = e.clipboardData;
+                    const dropped = [...(dt?.files || [])];
+                    if (!dropped.length && dt?.items) {
+                      for (const item of dt.items) {
+                        if (item.kind === "file") {
+                          const f = item.getAsFile();
+                          if (f) dropped.push(f);
+                        }
+                      }
+                    }
+                    if (dropped.length) {
                       e.preventDefault();
-                      attach([...e.clipboardData.files]);
+                      attach(dropped);
+                      return;
+                    }
+                    // Windows Snipping Tool / PrintScreen often puts a bitmap only readable via Electron's native clipboard.
+                    const plain = dt?.getData?.("text/plain") || "";
+                    if (!plain) {
+                      api("clipboardImage")
+                        .then((img) => {
+                          if (!img?.data) return;
+                          setFiles((prev) =>
+                            prev.length >= 12
+                              ? (toastMsg("Attach up to 12 files per message"), prev)
+                              : [...prev, { name: img.name, image: { type: "image", mimeType: img.mimeType, data: img.data } }],
+                          );
+                        })
+                        .catch(fail);
                     }
                   }}
                   onKeyDown={(e) => {
@@ -1575,7 +1769,8 @@ function App() {
                     }
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      if (slash.length) chooseShortcut(slash[slashIndex] || slash[0]);
+                      if (busy && (e.ctrlKey || e.metaKey)) send({ force: true });
+                      else if (slash.length) chooseShortcut(slash[slashIndex] || slash[0]);
                       else send();
                     }
                     if (e.key === "ArrowUp" && !text && !busy) {
@@ -1599,8 +1794,8 @@ function App() {
                     }}
                   />
                   <IconButton
-                    label="Attach files or images"
-                    disabled={busy}
+                    label="Attach PDF (50 MiB), DOCX/XLSX/PPTX/ODT/EPUB/RTF (20 MiB), text (10 MiB) or images"
+                    disabled={!!reading}
                     onClick={() => fileInput.current.click()}
                   >
                     <Paperclip />
@@ -1629,7 +1824,7 @@ function App() {
                     </span>
                     <ChevronDown />
                   </button>
-                  {info.wsl && ['swift/swift-local','swift/qwen4-local','swift/qwen4-gufo'].includes(model?.key) && ['load','unload'].map(action => (
+                  {info.wsl && ['swift/qwen4-team','swift/swift-local','swift/qwen4-local','swift/qwen4-gufo'].includes(model?.key) && ['load','unload'].map(action => (
                     <button key={action} className="level capitalize" disabled={!!powerAction || !!busy}
                       title={action === 'load' ? 'Load this local model into memory' : 'Release this model from memory'}
                       onClick={async () => {
@@ -1641,17 +1836,22 @@ function App() {
                   {model?.reasoning && (
                     <button
                       className="level capitalize"
-                      title={activeLevel === 'auto' ? 'Adaptive reasoning · '+effortFor(model, level, text, current.rows, attached.length)+' for this draft' : 'Reasoning effort: '+activeLevel}
+                      title={activeLevel === 'auto' ? 'Adaptive reasoning · '+effortFor(model, level, text, current.rows, files.length)+' for this draft' : 'Reasoning effort: '+activeLevel}
                       onClick={() => show("level")}
                     >
                       <Brain />
                       <span>{activeLevel}</span>
                     </button>
                   )}
-                  {busy && text.trim() && !queue && (
-                    <IconButton label="Queue follow-up" onClick={() => send()}>
-                      <SendHorizontal />
-                    </IconButton>
+                  {busy && (text.trim() || files.length > 0) && (
+                    <>
+                      <IconButton label="Queue follow-up · Enter" onClick={() => send()}>
+                        <SendHorizontal />
+                      </IconButton>
+                      <IconButton label="Force send now (interrupt current turn) · Ctrl+Enter" onClick={() => send({ force: true })}>
+                        <Zap />
+                      </IconButton>
+                    </>
                   )}
                   {busy ? (
                     <button aria-label="Stop" className="send" onClick={stop}>
@@ -1662,7 +1862,7 @@ function App() {
                       aria-label={model ? "Send" : "Connect model"}
                       title={model ? "Send · Enter" : "Connect model"}
                       className="send"
-                      disabled={!!model && !text.trim() && !files.length}
+                      disabled={!!reading || (!!model && !text.trim() && !files.length)}
                       onClick={() => (slash.length ? chooseShortcut(slash[slashIndex] || slash[0]) : send())}
                     >
                       <ArrowUp />
@@ -1709,6 +1909,11 @@ function App() {
               model={runningModel}
               info={info}
               recalled={current.recalled?.length || 0}
+              hibernating={hibernating}
+              onHibernate={!busy ? hibernateNow : null}
+              warmCli={warmCli}
+              canCompact={!!current.id && !busy}
+              onCompact={() => send({ compact: true })}
             />
 
           </div>
@@ -1883,7 +2088,8 @@ function EditDialog({ config, close }) {
   );
 }
 createRoot(document.getElementById("root"), {
-  onUncaughtError() {
+  onUncaughtError(error) {
+    console.error("Workspace render error:", error);
     const fallback = document.createElement("main");
     fallback.className = "splash";
     fallback.textContent =

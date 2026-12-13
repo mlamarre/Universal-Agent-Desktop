@@ -183,6 +183,7 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
     scale: 0.42,
     energy: 0,
     target: 0,
+    hibernating: false,
     flash: 0,
     dark: 1,
     still: false,
@@ -259,7 +260,7 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
   }
   function tick(now) {
     frame = 0;
-    if (document.hidden) return;
+    if (document.hidden || state.hibernating) return;
     const moving = now - lastMove < 950 || state.flash > 0.03;
     const raw = rafLast ? now - rafLast : 16.7;
     rafLast = now;
@@ -313,7 +314,7 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
   }
   function schedule() {
     clearTimeout(timer);
-    if (!frame && !document.hidden) frame = requestAnimationFrame(tick);
+    if (!frame && !document.hidden && !state.hibernating) frame = requestAnimationFrame(tick);
   }
   const move = (e) => {
     state.pointer = [e.clientX, e.clientY];
@@ -331,13 +332,20 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
   addEventListener('focus', wake);
   schedule();
   return {
-    set({ energy, dark, still, source, flash, live }) {
+    set({ energy, dark, still, source, flash, live, hibernating }) {
       if (live !== undefined) state.live = !!live;
       if (energy !== undefined) state.target = energy;
       if (dark !== undefined) state.dark = dark ? 1 : 0;
       if (still !== undefined) state.still = still;
       if (source !== undefined) state.color = lampColor(source);
       if (flash) state.flash = 1;
+      if (hibernating !== undefined) state.hibernating = !!hibernating;
+      if (state.hibernating) {
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        frame = 0;
+        return;
+      }
       wake();
     },
     refresh: wake,

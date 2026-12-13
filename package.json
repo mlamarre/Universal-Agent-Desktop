@@ -1,7 +1,7 @@
 {
   "name": "pi-desktop",
   "productName": "Pi Desktop",
-  "version": "0.2.1",
+  "version": "0.2.14",
   "license": "Apache-2.0",
   "repository": "github:olishoc/Universal-Agent-Desktop",
   "private": true,
@@ -35,7 +35,9 @@
     "@xterm/xterm": "6.0.0",
     "electron": "45.7.0",
     "esbuild": "0.28.2",
+    "fflate": "0.8.4",
     "lucide-react": "1.90.0",
+    "pdfjs-dist": "5.4.624",
     "playwright-core": "1.66.0",
     "png-to-ico": "3.0.2",
     "prettier": "3.10.2",

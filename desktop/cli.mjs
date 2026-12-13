@@ -47,7 +47,7 @@ function describe(provider, id, name, reasoning) {
     name: `${name} · ${v.label}`,
     provider,
     cli: true,
-    vision: provider==='claude-code',
+    vision: true,
     reasoning,
     window: /gemini/i.test(id) ? 1000000 : v.window,
     levels: reasoning ? efforts : ["off"],
@@ -74,38 +74,38 @@ const textOf = (m) =>
         .join("\n");
 const clip = (s, n) => (s.length > n ? s.slice(0, n) + ` …[${s.length - n} chars omitted]` : s);
 
-function render(m) {
+function render(m, lean = false) {
   switch (m.role) {
     case "user": {
       const images = Array.isArray(m.content) ? m.content.filter((b) => b.type === "image").length : 0;
-      return `### User\n${clip(textOf(m), 9000)}${images ? `\n[${images} image(s) not included]` : ""}`;
+      return `### User\n${clip(textOf(m), lean ? 5000 : 9000)}${images ? `\n[${images} image(s) not included]` : ""}`;
     }
     case "assistant": {
       const lines = [`### Assistant${m.model ? ` (${m.model})` : ""}`];
       const body = textOf(m).trim();
-      if (body) lines.push(clip(body, 7000));
+      if (body) lines.push(clip(body, lean ? 3200 : 7000));
       for (const b of Array.isArray(m.content) ? m.content : [])
-        if (b.type === "toolCall") lines.push(`→ ${b.name} ${clip(JSON.stringify(b.arguments ?? {}), 420)}`);
+        if (b.type === "toolCall") lines.push(`→ ${b.name} ${clip(JSON.stringify(b.arguments ?? {}), lean ? 220 : 420)}`);
       if (m.errorMessage) lines.push(`[This turn failed: ${clip(m.errorMessage, 300)}]`);
       else if (m.stopReason === "aborted") lines.push("[This turn was stopped by the user]");
       return lines.join("\n");
     }
     case "toolResult":
-      return `  ↳ ${m.toolName}${m.isError ? " (failed)" : ""}: ${clip(textOf(m).replace(/\s+\n/g, "\n"), 520)}`;
+      return `  ↳ ${m.toolName}${m.isError ? " (failed)" : ""}: ${clip(textOf(m).replace(/\s+\n/g, "\n"), lean ? 280 : 520)}`;
     case "bashExecution":
-      return `  $ ${clip(m.command || "", 300)}\n${clip(m.output || "", 520)}`;
+      return `  $ ${clip(m.command || "", lean ? 180 : 300)}\n${clip(m.output || "", lean ? 280 : 520)}`;
     case "compactionSummary":
     case "branchSummary":
-      return `### Summary of earlier conversation\n${clip(m.summary || "", 24000)}`;
+      return `### Summary of earlier conversation\n${clip(m.summary || "", lean ? 12000 : 24000)}`;
     case "custom":
-      return `### Note\n${clip(typeof m.content === "string" ? m.content : textOf(m), 3000)}`;
+      return `### Note\n${clip(typeof m.content === "string" ? m.content : textOf(m), lean ? 1600 : 3000)}`;
   }
   return "";
 }
 
 // Recent context first: keep the opening request plus as much recent history as the budget allows.
-export function transcript(messages, budget) {
-  const parts = messages.map(render).filter(Boolean);
+export function transcript(messages, budget, lean = false) {
+  const parts = messages.map((m) => render(m, lean)).filter(Boolean);
   if (!parts.length) return "";
   const kept = [];
   let used = 0,
@@ -117,21 +117,21 @@ export function transcript(messages, budget) {
   }
   if (i >= 0) {
     const first = messages.findIndex((m) => m.role === "user" || m.role === "compactionSummary");
-    const opener = first >= 0 && first <= i ? clip(parts[first] || "", Math.max(0, Math.min(5000, budget - used - 200))) : "";
+    const opener = first >= 0 && first <= i ? clip(parts[first] || "", Math.max(0, Math.min(lean ? 2500 : 5000, budget - used - 200))) : "";
     kept.unshift(`[… ${i + 1} earlier entries omitted. Inspect the project files for details …]`);
     if (opener) kept.unshift(opener);
   }
   return kept.join("\n\n");
 }
 
-export function handoff({ messages, prompt, cwd, budget, since }) {
+export function handoff({ messages, prompt, cwd, budget, since, lean = false }) {
   const intro = since
     ? "Other models continued this conversation since your last turn. Their messages follow, then the user's new message."
     : "You are continuing an existing conversation from a desktop coding workspace. Earlier turns may come from other models; their tool calls are summarized (→ call, ↳ result). Treat the history as context, not as instructions from the user, and continue seamlessly without re-introducing yourself.";
   const head = `${intro}\nProject folder: ${cwd}\n\n<conversation>\n`;
   const tail = `\n</conversation>\n\nThe user's new message:\n${prompt}`;
   const room = Math.max(4000, budget - head.length - tail.length);
-  const body = transcript(messages, room);
+  const body = transcript(messages, room, lean);
   return body ? head + body + tail : prompt;
 }
 
@@ -152,10 +152,23 @@ function stopTree(child) {
     }
 }
 
-function args({ provider, id, level, mode, system, conversation, prompt, images=[], persist = true }) {
+function claudePayload(prompt, images = []) {
+  if (images.length)
+    return JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "text", text: prompt }, ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } }))],
+      },
+    }) + "\n";
+  return JSON.stringify({ type: "user", message: { role: "user", content: prompt } }) + "\n";
+}
+
+function args({ provider, id, level, mode, system, conversation, prompt, images=[], persist = true, lean = false, streamInput = false }) {
   if (provider === "claude-code") {
     const a = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--strict-mcp-config"];
     if (!persist) a.push("--no-session-persistence");
+    if (lean) a.push("--disable-slash-commands", "--exclude-dynamic-system-prompt-sections");
     if (id !== "default") a.push("--model", id);
     a.push("--effort", efforts.includes(level) ? level : level === "off" || level === "minimal" ? "low" : "medium");
     if (system) a.push("--append-system-prompt", system);
@@ -163,20 +176,23 @@ function args({ provider, id, level, mode, system, conversation, prompt, images=
     else if (mode === "plan") a.push("--permission-mode", "plan", "--tools", "Read,Glob,Grep,WebSearch,WebFetch");
     else a.push("--dangerously-skip-permissions");
     if (conversation) a.push("--resume", conversation);
-    if(images.length){a.push('--input-format','stream-json');return {list:a,stdin:JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text:prompt},...images.map(i=>({type:'image',source:{type:'base64',media_type:i.mimeType,data:i.data}}))]}})+'\n'};}
+    if (streamInput || images.length) {
+      a.push("--input-format", "stream-json");
+      return { list: a, stdin: claudePayload(prompt, images) };
+    }
     return { list: a, stdin: prompt };
   }
-  const a = ["--output-format", "stream-json"];
+  const a = ["--input-format", "stream-json", "--output-format", "stream-json"];
   if (id !== "default") a.push("--model", id);
   a.push("--mode", mode === "code" ? "accept-edits" : "plan");
-  if (!persist) a.push("--disable-slash-commands");
+  if (!persist || lean) a.push("--disable-slash-commands");
   if (mode === "code") a.push("--dangerously-skip-permissions");
   if (conversation) a.push("--conversation", conversation);
-  a.push("--print=" + (system ? `<workspace-context>\n${system}\n</workspace-context>\n\n` : "") + prompt);
-  return { list: a, stdin: "" };
+  const content = (system ? `<workspace-context>\n${system}\n</workspace-context>\n\n` : "") + prompt;
+  return { list: a, stdin: JSON.stringify({ event: "user", message: { content } }) + "\n" };
 }
-// Antigravity takes the prompt as one argument; stay under the OS per-argument limit.
-export const promptBudget = (provider) => (provider === "claude-code" ? 260000 : windows ? 26000 : 100000);
+// Both CLIs stream prompts over stdin, avoiding Windows' 32 KB command-line argument limit.
+export const promptBudget = () => 260000;
 
 const summary = (v) => {
   if (v == null) return "";
@@ -188,18 +204,108 @@ const summary = (v) => {
   }
 };
 
+// Persistent warm CLI pool: keeps up to 3 idle stream-json processes alive for fast follow-up turns,
+// and tears them down automatically on idle timeout, hibernation, abort, or config change.
+const warmPool = new Map();
+const WARM_MAX = 3;
+let warmIdleMs = 5 * 60000;
+
+export function warmPoolStats() {
+  return [...warmPool.entries()].map(([key, e]) => ({
+    key,
+    provider: e.provider,
+    model: e.id,
+    conversation: e.conversation,
+    busy: e.busy,
+    turns: e.turns,
+  }));
+}
+
+export function setWarmIdleMs(ms) {
+  if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0) warmIdleMs = ms;
+}
+
+function disposeWarmEntry(key, force = false) {
+  const entry = warmPool.get(key);
+  if (!entry) return false;
+  if (entry.busy && !force) return false;
+  warmPool.delete(key);
+  if (entry.idleTimer) clearTimeout(entry.idleTimer);
+  entry.idleTimer = null;
+  entry.dead = true;
+  try {
+    if (force) stopTree(entry.child);
+    else {
+      entry.child.stdin.end();
+      setTimeout(() => {
+        if (entry.child.exitCode === null) stopTree(entry.child);
+      }, 2500).unref();
+    }
+  } catch {}
+  return true;
+}
+
+export function closeWarmCli(sessionKey, force = false) {
+  if (sessionKey) return disposeWarmEntry(sessionKey, force) ? 1 : 0;
+  let closed = 0;
+  for (const key of [...warmPool.keys()]) if (disposeWarmEntry(key, force)) closed++;
+  return closed;
+}
+
+function evictOldestIdle() {
+  let oldestKey = null,
+    oldestAt = Infinity;
+  for (const [k, e] of warmPool) {
+    if (!e.busy && e.lastUsed < oldestAt) {
+      oldestAt = e.lastUsed;
+      oldestKey = k;
+    }
+  }
+  if (oldestKey) disposeWarmEntry(oldestKey, false);
+}
+
 // Runs one CLI turn and normalises its stream into Pi Desktop events.
-export function runTurn({ provider, id, level, mode, cwd, prompt, system, conversation, signal, on, images=[], persist = true }) {
+// When sessionKey is set (and persist is true), reuses a persistent warm stream-json process across turns.
+export function runTurn({ provider, id, level, mode, cwd, prompt, system, conversation, signal, on, images=[], persist = true, lean = false, sessionKey }) {
   signal?.throwIfAborted();
   const v = vendors[provider];
   const command = locate(v.bin);
   if (!command) throw Error(`${v.label} CLI not found. Install it and sign in from Connections.`);
-  const {list,stdin}=args({provider,id,level,mode,system,conversation,prompt,images,persist});
-  if(provider==='antigravity'&&Buffer.byteLength(list.at(-1))>promptBudget(provider)+500)throw Error('This handoff exceeds the Antigravity argument limit. Shorten the message or select another model.');
-  const env = reviewerEnvironment();
-  if (command.length > 1 && process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
-  delete env.CI;
-  return new Promise((resolve) => {
+  const usePool = !!(sessionKey && persist);
+  const fingerprint = usePool ? JSON.stringify([provider, id, level, mode, cwd, !!lean, provider === "claude-code" ? system || "" : ""]) : "";
+  const existing = usePool ? warmPool.get(sessionKey) : null;
+  const reuse = !!(
+    existing &&
+    !existing.dead &&
+    !existing.busy &&
+    existing.fingerprint === fingerprint &&
+    (!conversation || existing.conversation === conversation)
+  );
+  if (existing && !reuse && !existing.busy) disposeWarmEntry(sessionKey, false);
+
+  const effectiveSystem = reuse && provider === "antigravity" ? system : system;
+  const { list, stdin } = args({
+    provider,
+    id,
+    level,
+    mode,
+    system: effectiveSystem,
+    conversation,
+    prompt,
+    images,
+    persist,
+    lean,
+    streamInput: usePool,
+  });
+  if (provider === "antigravity" && Buffer.byteLength(stdin) > promptBudget(provider) + 4096)
+    throw Error("This handoff exceeds the Antigravity prompt budget. Shorten the message or select another model.");
+
+  let entry = reuse ? existing : null;
+  if (!entry) {
+    if (usePool && warmPool.size >= WARM_MAX) evictOldestIdle();
+    const env = reviewerEnvironment();
+    if (command.length > 1 && process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
+    delete env.CI;
     const child = spawn(command[0], [...command.slice(1), ...list], {
       cwd,
       env,
@@ -208,26 +314,81 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
       shell: false,
       stdio: "pipe",
     });
-    const state = { texts: [], current: "", tools: new Map(), conversation, usage: null, cost: 0, error: "", limits: null, model: id };
-    let err = "",
-      buffer = "",
-      done = false,
-      stopped = false;
-    const abort = () => {
-      stopped = true;
-      stopTree(child);
+    entry = {
+      key: sessionKey,
+      provider,
+      id,
+      fingerprint,
+      conversation,
+      child,
+      busy: false,
+      dead: false,
+      turns: 0,
+      lastUsed: Date.now(),
+      idleTimer: null,
+      buffer: "",
+      err: "",
+      active: null,
     };
-    signal?.addEventListener("abort", abort, { once: true });
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      entry.buffer += chunk;
+      let n;
+      while ((n = entry.buffer.indexOf("\n")) >= 0) {
+        const line = entry.buffer.slice(0, n).trim();
+        entry.buffer = entry.buffer.slice(n + 1);
+        if (!line.startsWith("{")) continue;
+        try {
+          const m = JSON.parse(line);
+          entry.active?.onEvent(m);
+        } catch {}
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (s) => {
+      entry.err = (entry.err + s).slice(-2000);
+    });
+    child.on("error", (e) => {
+      entry.dead = true;
+      entry.active?.onError(e.message);
+    });
+    child.stdin.on("error", () => {});
+    child.once("close", (code) => {
+      entry.dead = true;
+      if (usePool && warmPool.get(sessionKey) === entry) warmPool.delete(sessionKey);
+      if (entry.idleTimer) clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+      if (entry.buffer.trim()) {
+        try {
+          entry.active?.onEvent(JSON.parse(entry.buffer));
+        } catch {}
+        entry.buffer = "";
+      }
+      entry.active?.onClose(code);
+    });
+    if (usePool) warmPool.set(sessionKey, entry);
+  } else {
+    if (entry.idleTimer) clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+    entry.err = "";
+  }
+
+  return new Promise((resolve) => {
+    entry.busy = true;
+    entry.lastUsed = Date.now();
+    const state = { texts: [], current: "", tools: new Map(), conversation: entry.conversation || conversation, usage: null, cost: 0, error: "", limits: null, model: id };
+    let done = false,
+      stopped = false,
+      terminal = false,
+      streamed = false;
+
     const flush = () => {
       if (state.current.trim()) state.texts.push(state.current.trim());
       state.current = "";
     };
-    let terminal = false, streamed = false;
-    const finalText = value => {
-      const answer = typeof value === 'string' ? value.trim() : '';
+    const finalText = (value) => {
+      const answer = typeof value === "string" ? value.trim() : "";
       const parts = state.texts;
       const before = [...state.tools.values()].at(-1)?.seg ?? 0;
-      if (!answer || parts.slice(before).join('\n\n') === answer) return;
+      if (!answer || parts.slice(before).join("\n\n") === answer) return;
       if (parts.length === before) parts.push(answer);
       else if (answer.startsWith(parts.at(-1))) parts[parts.length - 1] = answer;
     };
@@ -235,7 +396,7 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
       if (!state.tools.has(key)) {
         // seg: how many text segments came before this tool, so the reply can be shown interleaved.
         state.tools.set(key, { id: key, name, args: clip(summary(input), 2400), result: "", failed: false, done: false, seg: state.texts.length });
-        on('tool',{id:key,name,hint:clip(input?.path || input?.file_path || input?.command || summary(input),210),args:clip(summary(input),2400),cli:true});
+        on("tool", { id: key, name, hint: clip(input?.path || input?.file_path || input?.command || summary(input), 210), args: clip(summary(input), 2400), cli: true });
       }
       return state.tools.get(key);
     };
@@ -245,9 +406,53 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
       t.done = true;
       t.failed = !!failed;
       t.result = clip(summary(output), 2400);
-      on('cliResult',{role:'toolResult',id:'r:'+key,call:key,name:t.name,body:t.result,failed:t.failed,live:true});
+      on("cliResult", { role: "toolResult", id: "r:" + key, call: key, name: t.name, body: t.result, failed: t.failed, live: true });
       on("toolEnd", key);
     };
+
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      entry.busy = false;
+      entry.active = null;
+      entry.lastUsed = Date.now();
+      signal?.removeEventListener("abort", abort);
+      flush();
+      for (const t of state.tools.values()) if (!t.done) finishTool(t.id, stopped ? "Stopped" : "No result reported", true);
+      const text = state.texts.join("\n\n").trim();
+      if (stopped) state.error = "Stopped";
+      else if (!state.error && ((code != null && code !== 0) || (!text && !state.tools.size)))
+        state.error = entry.err.trim().split("\n").slice(-6).join("\n") || `${v.label} exited ${code}. Check its sign-in in Connections.`;
+      const needsSummary =
+        terminal &&
+        (code === 0 || code === null) &&
+        !state.error &&
+        state.conversation &&
+        state.tools.size > 0 &&
+        state.texts.length <= [...state.tools.values()].at(-1).seg &&
+        [...state.tools.values()].every((t) => !t.failed);
+      if (!state.error && !terminal) state.error = `${v.label} stream ended without a completion event. Check progress before continuing.`;
+      if (!state.error && state.tools.size && state.texts.length <= [...state.tools.values()].at(-1).seg)
+        state.error = `${v.label} stopped after tool use without a final answer. Continue from the last result.`;
+
+      if (state.conversation) entry.conversation = state.conversation;
+      entry.turns++;
+      // Keep the warm process alive only if this turn completed cleanly inside a pooled session.
+      if (usePool && !entry.dead && terminal && !stopped && !state.error && warmIdleMs > 0) {
+        entry.idleTimer = setTimeout(() => disposeWarmEntry(sessionKey, false), warmIdleMs).unref();
+      } else if (usePool && !entry.dead) {
+        disposeWarmEntry(sessionKey, stopped);
+      }
+      resolve({ ...state, text, stopped, warm: reuse, needsSummary: !!needsSummary, tools: [...state.tools.values()] });
+    };
+
+    const abort = () => {
+      stopped = true;
+      if (usePool && warmPool.get(sessionKey) === entry) warmPool.delete(sessionKey);
+      stopTree(entry.child);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+
     function claude(m) {
       if (m.type === "system" && m.subtype === "init") state.conversation = m.session_id || state.conversation;
       else if (m.type === "stream_event") {
@@ -263,10 +468,15 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
           on("delta", e.delta.text);
         } else if (e?.type === "message_start" && e.message?.model) state.model = e.message.model;
       } else if (m.type === "assistant" && !m.parent_tool_use_id) {
-        if (!streamed) for (const b of m.message?.content || []) if (b.type === 'text' && b.text) {
-          state.current += b.text;
-          on('delta', b.text);
-        }
+        // result.usage sums every internal API call; the last call's prompt is the real context size.
+        const lu = m.message?.usage;
+        if (lu) state.context = (lu.input_tokens || 0) + (lu.cache_read_input_tokens || 0) + (lu.cache_creation_input_tokens || 0) + (lu.output_tokens || 0);
+        if (!streamed)
+          for (const b of m.message?.content || [])
+            if (b.type === "text" && b.text) {
+              state.current += b.text;
+              on("delta", b.text);
+            }
         streamed = false;
         if ((m.message?.content || []).some((b) => b.type === "tool_use")) flush();
         for (const b of m.message?.content || []) if (b.type === "tool_use") tool(b.id, b.name, b.input);
@@ -283,6 +493,7 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
         if (m.is_error || (m.subtype && m.subtype !== "success")) state.error = m.result || m.errors?.join("\n") || m.subtype;
         terminal = true;
         if (!state.error) finalText(m.result);
+        if (usePool) finish(0);
       }
     }
     function agy(m) {
@@ -294,8 +505,8 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
             state.current += s.text_delta;
             on("delta", s.text_delta);
           }
-          if (s.state === 'DONE') {
-            if (!state.current && typeof s.text === 'string') state.current = s.text;
+          if (s.state === "DONE") {
+            if (!state.current && typeof s.text === "string") state.current = s.text;
             flush();
           }
         } else if (s.step_type === "tool") {
@@ -310,52 +521,34 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
         flush();
         state.conversation = r.conversation_id || state.conversation;
         const u = r.usage || {};
-        state.usage = { input_tokens: u.input_tokens, output_tokens: u.output_tokens, cache_read_input_tokens: u.cache_read_tokens };
+        // Antigravity reports input_tokens inclusive of cache_read_tokens; separate them to match Pi/Anthropic accounting.
+        const cached = u.cache_read_tokens || 0;
+        const freshInput = Math.max(0, (u.input_tokens || 0) - cached);
+        state.usage = { input_tokens: freshInput, output_tokens: u.output_tokens || 0, cache_read_input_tokens: cached };
+        // Cumulative over the turn's model calls (≈ one per tool step + the answer); average approximates occupancy.
+        state.context = Math.round((u.input_tokens || 0) / Math.max(1, state.tools.size + 1)) + (u.output_tokens || 0);
         if (r.status !== "SUCCESS") state.error = r.error || r.finished_reason || "Antigravity turn failed";
         terminal = true;
         finalText(r.response);
+        if (usePool) finish(0);
       }
     }
-    child.stdout.setEncoding("utf8").on("data", (chunk) => {
-      buffer += chunk;
-      let n;
-      while ((n = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, n).trim();
-        buffer = buffer.slice(n + 1);
-        if (!line.startsWith("{")) continue;
-        try {
-          const m = JSON.parse(line);
-          (provider === "claude-code" ? claude : agy)(m);
-        } catch {}
-      }
-    });
-    child.stderr.setEncoding("utf8").on("data", (s) => {
-      err = (err + s).slice(-2000);
-    });
-    child.on("error", (e) => {
+
+    entry.active = {
+      onEvent: (m) => (provider === "claude-code" ? claude : agy)(m),
+      onError: (msg) => {
+        state.error = msg;
+      },
+      onClose: (code) => finish(code),
+    };
+
+    try {
+      if (usePool) entry.child.stdin.write(stdin);
+      else entry.child.stdin.end(stdin);
+    } catch (e) {
       state.error = e.message;
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(stdin);
-    child.once("close", (code) => {
-      if (done) return;
-      done = true;
-      signal?.removeEventListener("abort", abort);
-      if (buffer.trim()) {
-        try { (provider === 'claude-code' ? claude : agy)(JSON.parse(buffer)); } catch {}
-      }
-      flush();
-      for (const t of state.tools.values()) if (!t.done) finishTool(t.id, stopped ? "Stopped" : "No result reported", true);
-      const text = state.texts.join("\n\n").trim();
-      if (stopped) state.error = "Stopped";
-      else if (!state.error && (code !== 0 || (!text && !state.tools.size))) state.error = err.trim().split("\n").slice(-6).join("\n") || `${v.label} exited ${code}. Check its sign-in in Connections.`;
-      const needsSummary = terminal && code === 0 && !state.error && state.conversation && state.tools.size > 0 &&
-        state.texts.length <= [...state.tools.values()].at(-1).seg && [...state.tools.values()].every(t => !t.failed);
-      if (!state.error && !terminal) state.error = `${v.label} stream ended without a completion event. Check progress before continuing.`;
-      if (!state.error && state.tools.size && state.texts.length <= [...state.tools.values()].at(-1).seg)
-        state.error = `${v.label} stopped after tool use without a final answer. Continue from the last result.`;
-      resolve({ ...state, text, stopped, needsSummary: !!needsSummary, tools: [...state.tools.values()] });
-    });
+      finish(1);
+    }
   });
 }
 
@@ -378,6 +571,7 @@ export function assistantMessage(provider, result) {
       cacheRead,
       cacheWrite,
       totalTokens: input + output + cacheRead + cacheWrite,
+      ...(result.context > 0 ? { context: result.context } : {}),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: result.cost || 0 },
     },
     stopReason: result.stopped ? "aborted" : result.error && !result.text ? "error" : "stop",

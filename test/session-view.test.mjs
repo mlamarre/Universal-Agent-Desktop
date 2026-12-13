@@ -25,3 +25,13 @@ test('context uses latest request, not session spend or a pre-compaction value',
   session.rows.push({role:'summary'});
   assert.equal(contextUsage(session,model,true),null);
 });
+
+test('CLI context uses last call size, not summed cache reads', async () => {
+  const { contextUsage } = await import('../ui/session-view.mjs');
+  const model = { key: 'claude-code/sonnet', window: 200000 };
+  const big = { input: 50, output: 900, cacheRead: 1800000, cacheWrite: 4000 };
+  assert.equal(contextUsage({ rows: [{ meter: big }] }, model, true), null);
+  const u = contextUsage({ rows: [{ meter: { ...big, context: 41000 } }] }, model, true);
+  assert.equal(u.tokens, 41000);
+  assert.ok(u.percent < 25);
+});

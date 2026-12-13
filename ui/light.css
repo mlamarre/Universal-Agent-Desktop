@@ -1335,3 +1335,10 @@ dialog::backdrop {
 :root:not([data-theme="dark"]) .xtermHost {
   background: rgba(17, 18, 24, 0.94);
 }
+
+.browserPane.full {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--canvas);
+}

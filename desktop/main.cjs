@@ -18,6 +18,7 @@ const { createInterface } = require("node:readline");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL, fileURLToPath } = require("node:url");
+const { findRelativeFile } = require("./resolve-path.cjs");
 const win32 = process.platform === "win32";
 const root = path.join(__dirname, "..");
 const page = pathToFileURL(path.join(root, "build", "index.html")).href;
@@ -120,8 +121,8 @@ const engineMethods = [
   "rename",
   "fork",
   "folder",
-  'models','memory','usage','worktrees','guard',
-  'discover','localPower',
+  'models','memory','usage','worktrees','worktreeAction','guard',
+  'discover','localPower','hibernate',
   "changes",
   "apiKey",
   "signIn",
@@ -218,15 +219,24 @@ ipcMain.handle("pi:call", async (e, method, params = {}) => {
         await new Promise((done) => setTimeout(done, 60));
       }
       throw Error("The clipboard is busy in another program. Try again.");
+    case "clipboardImage": {
+      const img = clipboard.readImage();
+      if (!img || img.isEmpty()) return null;
+      const png = img.toPNG();
+      if (!png.length || png.length > 5 * 1024 * 1024) throw Error("Clipboard image exceeds 5 MiB");
+      const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+      return { name: `screenshot-${stamp}.png`, mimeType: "image/png", data: png.toString("base64") };
+    }
     case "openPath":
       return openLocal(params);
     case "keepAwake":
-      // Supergoals run overnight: keep the system from sleeping and timers from being throttled.
+      // Supergoals run overnight: keep the system from sleeping, but only disable renderer throttling while actively running.
       if (params.on && awake === null) awake = powerSaveBlocker.start("prevent-app-suspension");
       if (!params.on && awake !== null) {
         powerSaveBlocker.stop(awake);
         awake = null;
       }
+      awakeUnthrottle = !!(params.on && params.unthrottle !== false);
       syncThrottling();
       return awake !== null;
     case "liveBackground":
@@ -249,9 +259,9 @@ ipcMain.handle("pi:call", async (e, method, params = {}) => {
   }
 });
 // Chat paths: Windows paths, WSL paths from the Linux engine, file: URLs, or paths relative to the session folder.
-let live = false;
+let live = false, awakeUnthrottle = false;
 function syncThrottling() {
-  if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!(live || awake !== null));
+  if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!(live || awakeUnthrottle));
 }
 function nativePath(p) {
   if (/^file:\/\//i.test(p))
@@ -290,6 +300,14 @@ async function openLocal({ path: target, cwd, how = "open" }) {
   if (!stat && /:\d+(?::\d+)?$/.test(p)) {
     p = p.replace(/:\d+(?::\d+)?$/, "");
     stat = await fs.promises.stat(p).catch(() => null);
+  }
+  // Bare filename (`review.mjs`) or partial subpath while cwd is a parent folder: search bounded subfolders.
+  if (!stat && typeof target === "string" && cwd && !path.isAbsolute(nativePath(target.trim().replace(/^<|>$/g, "")))) {
+    const found = await findRelativeFile(nativePath(cwd), target).catch(() => null);
+    if (found) {
+      p = found;
+      stat = await fs.promises.stat(p).catch(() => null);
+    }
   }
   if (!stat) throw Error("Not found: " + p);
   if (how === "reveal") {
