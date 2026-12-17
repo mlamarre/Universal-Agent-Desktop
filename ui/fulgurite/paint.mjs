@@ -132,6 +132,8 @@ function grain(x, y, pitch, k, seed, out) {
   out[2] = tone;
 }
 
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
+// biome-ignore lint/nursery/noExcessiveStatementsPerFunction: grandfathered, to be split
 export function* paint(placed, { dark = true, px = 1, seed = 7 } = {}) {
   const W = placed.width,
     H = placed.height,

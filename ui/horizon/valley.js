@@ -2,6 +2,7 @@ import { common } from "./sky";
 
 // Exposed-face, front-to-back voxel mesh with camera-side culling, 1D horizontal run merging,
 // baked per-vertex Ambient Occlusion in the free 4th alpha byte, and indexed quads.
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 export function valley() {
   let capQuads = 28672;
   let buf = new ArrayBuffer(capQuads * 64);

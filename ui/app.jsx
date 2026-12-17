@@ -298,6 +298,7 @@ function projectPath(p, backend) {
     .replace(/^\\\\(?:wsl\$|wsl\.localhost)\\[^\\]+/i, "")
     .replaceAll("\\", "/");
 }
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 function App() {
   const [prefs, setPrefs] = useSaved("prefs", defaults),
     [backend, setBackend] = useSaved("backend", "native"),
@@ -1614,6 +1615,7 @@ function App() {
   }
   const activeLevel =
     model?.reasoning && level === "auto" ? "auto" : effortFor(model, level);
+  // biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
   function dialog() {
     if (!modal) return null;
     const item = modal.item || current;

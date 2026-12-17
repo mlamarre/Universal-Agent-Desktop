@@ -653,6 +653,7 @@ export function Inspector({
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 export function Settings({
   prefs,
   change,

@@ -102,6 +102,7 @@ const formKey = (m, i) =>
   `${m.role}:${m.toolCallId || ""}:${m.timestamp || ""}:${i}`;
 export const cacheStats = new Map();
 
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 export function contextWindow(branch, lean = false, session = "") {
   const archive = new Map(),
     hashes = new WeakMap(),

@@ -1017,6 +1017,7 @@ function resources(memory, mode, instructions, lean, maxTokens = 0) {
     async reload() {},
   };
 }
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 async function run(params) {
   const job = scope.getStore();
   if (
@@ -1413,6 +1414,7 @@ function fitted(build, limit) {
   }
   return text;
 }
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 async function cliRun(params, job) {
   const {
     id,

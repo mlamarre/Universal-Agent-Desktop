@@ -375,6 +375,7 @@ function evictOldestIdle() {
 
 // Runs one CLI turn and normalises its stream into Pi Desktop events.
 // When sessionKey is set (and persist is true), reuses a persistent warm stream-json process across turns.
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
 export function runTurn({
   provider,
   id,
@@ -517,6 +518,7 @@ export function runTurn({
     entry.err = "";
   }
 
+  // biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
   return new Promise((resolve) => {
     entry.busy = true;
     entry.lastUsed = Date.now();

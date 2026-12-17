@@ -252,6 +252,8 @@ async function archiveArtifacts(cwd, expectedNames, artifactDir, recheckMeta) {
   return saved;
 }
 
+// biome-ignore lint/complexity/noExcessiveLinesPerFunction: grandfathered, to be split
+// biome-ignore lint/nursery/noExcessiveStatementsPerFunction: grandfathered, to be split
 export async function runCampaign({
   repoRoot = process.cwd(),
   models = [],
