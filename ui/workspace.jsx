@@ -32,6 +32,7 @@ import { api, IconButton, Toggle, Dialog, relative, number } from "./components"
 import { startLight, lampColor } from './raylight';
 import { shouldPollQuota } from './hibernate.mjs';
 import {Time,Cache} from './optics';
+import {percentLabel} from './usage.mjs';
 import {ArrowUpRight,BookOpen,ScanSearch,ListChecks,FileCode2,Maximize2,Minimize2} from 'lucide-react';
 import {SourceBrowser} from './sources';
 
@@ -39,12 +40,11 @@ import {SourceBrowser} from './sources';
 // The lamp colour also tints CSS: light guides, rims and the lens use --lamp.
 export const Light = memo(function Light({ busy, reduce, dark, source, flash, live, hibernating }) {
   const bench = useRef(),
-    glints = useRef(),
     engine = useRef();
   const [fallback, setFallback] = useState(false);
   useEffect(() => {
     const root = document.documentElement;
-    const e = startLight(bench.current, glints.current, {
+    const e = startLight(bench.current, null, {
       onLight(x, y, energy) {
         root.style.setProperty("--lx", (x * 100).toFixed(2) + "%");
         root.style.setProperty("--ly", (y * 100).toFixed(2) + "%");
@@ -75,15 +75,11 @@ export const Light = memo(function Light({ busy, reduce, dark, source, flash, li
   }, [flash]);
   useEffect(() => {
     engine.current?.set({ live: !!live, hibernating: !!hibernating });
-    window.desktop.call("liveBackground", { on: !!live && !hibernating }).catch(() => {});
   }, [live, hibernating]);
   return (
-    <>
-      <div className={"light" + (busy ? " busy" : "") + (fallback ? " fallback" : "")} aria-hidden="true">
-        <canvas ref={bench} className="bench" />
-      </div>
-      <canvas ref={glints} className="glints" aria-hidden="true" />
-    </>
+    <div className={"light" + (busy ? " busy" : "") + (fallback ? " fallback" : "")} aria-hidden="true">
+      <canvas ref={bench} className="bench" />
+    </div>
   );
 });
 
@@ -170,20 +166,20 @@ export function Readout({ usage, totals, model, info, recalled, hibernating, onH
         <span className="mini">
           <i style={{ width: Math.min(100, pct || 0) + "%" }} />
         </span>
-        <b>{pct != null ? (usage?.estimated ? '~' : '') + Math.round(pct) + '%' : '—'}</b>
+        <b>{pct != null ? (usage?.estimated ? '~' : '') + percentLabel(pct) : '—'}</b>
       </span>
       {pct >= 72 && canCompact && onCompact && (
         <button type="button" className="chip" style={{ padding: "0 6px", fontSize: "11px" }} title="Context is getting full — compact older messages now" onClick={onCompact}>
           compact
         </button>
       )}
-      <span title="Tokens reported in this session">
-        tok <b>{number(totals.tokens)}</b>
+      <span title="Latest turn: new input, cache writes and output. Excludes cache reads.">
+        turn <b>{number(totals.turn.input + totals.turn.write + totals.turn.output)}</b>
       </span>
       {totals.hit>0&&<span title="Tokens read from the prompt cache">cache <b>{number(totals.hit)}</b></span>}
       {totals.cost > 0 && (
-        <span title="API-equivalent cost">
-          cost <b>${totals.cost.toFixed(3)}</b>
+        <span title="Session API estimate, not actual billing or subscription usage">
+          est. <b>${totals.cost.toFixed(3)}</b>
         </span>
       )}
       {recalled > 0 && (
@@ -371,7 +367,10 @@ function TerminalView({ session, cwd, login, onExit }) {
   return <div className="xtermHost" ref={host} />;
 }
 
-function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
+import { createPortal } from 'react-dom';
+
+function BrowserView({ url: request, setUrl, hidden, zoom, onCapture, toastMsg }) {
+  const url = request?.href ?? request;
   const slot = useRef();
   const [draft, setDraft] = useState(url || "https://");
   const [where, setWhere] = useState({ loading: false, title: "" });
@@ -384,6 +383,7 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
   }, [full]);
   useEffect(() => {
     const off = window.desktop.listen(({ event, data }) => {
+      if (event === 'browserEscape') return setFull(false);
       if (event !== "location") return;
       setWhere(data);
       setDraft(data.url);
@@ -395,17 +395,23 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
   }, []);
   useEffect(() => {
     if (url && /^(https?|file):\/\//.test(url) && url !== "https://") api("browser.go", { url }).catch((e) => toastMsg(e.message));
-  }, [url]);
+  }, [request]);
   useEffect(() => {
     if (hidden) {
       api("browser.bounds", { hidden: true }).catch(() => {});
       return;
     }
+    let last;
     const place = () => {
       const r = slot.current?.getBoundingClientRect();
-      if (!r || r.width < 20 || r.height < 20) return;
+      const obscured = document.hidden || document.querySelector('dialog[open]');
+      const bounds = !r || r.width < 20 || r.height < 20 || obscured ? 'hide' : [r.left,r.top,r.width,r.height].join();
+      if (last === bounds) return;
+      last = bounds;
+      if (bounds === 'hide') return void api('browser.bounds', { hidden: true }).catch(() => {});
       const z = zoom || 1;
       api("browser.bounds", {
+        expanded: full,
         x: Math.round(r.left * z),
         y: Math.round(r.top * z),
         width: Math.round(r.width * z),
@@ -417,27 +423,30 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
     observer.observe(slot.current);
     addEventListener("resize", place);
     document.addEventListener("visibilitychange", place);
-    const timer = setInterval(() => {
-      if (!document.hidden && document.hasFocus()) place();
-    }, 1500);
+    const dialogs = new MutationObserver(place);
+    dialogs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+    document.addEventListener('close', place, true);
+    document.addEventListener('transitionend', place, true);
     return () => {
       observer.disconnect();
       removeEventListener("resize", place);
       document.removeEventListener("visibilitychange", place);
-      clearInterval(timer);
+      dialogs.disconnect();
+      document.removeEventListener('close', place, true);
+      document.removeEventListener('transitionend', place, true);
       api("browser.bounds", { hidden: true }).catch(() => {});
     };
   }, [hidden, zoom, full]);
   const go = (action) => api("browser.go", { action }).catch((e) => toastMsg(e.message));
-  return (
+  const pane = (
     <div className={"browserPane" + (full ? " full" : "")}>
       <form
         className="urlbar"
         onSubmit={(e) => {
           e.preventDefault();
           let next = draft.trim();
-          if (!/^https?:\/\//.test(next)) next = (/^(localhost|127\.0\.0\.1)/.test(next) ? "http://" : "https://") + next;
-          if(next===url)api('browser.go',{url:next}).catch(err=>toastMsg(err.message));else setUrl(next);
+          if (!/^(?:https?|file):\/\//i.test(next)) next = (/^(localhost|127\.0\.0\.1)/.test(next) ? "http://" : "https://") + next;
+          setUrl({href: next});
         }}
       >
         <IconButton label="Back" onClick={() => go("back")}>
@@ -469,6 +478,8 @@ function BrowserView({ url, setUrl, hidden, zoom, onCapture, toastMsg }) {
       </div>
     </div>
   );
+  // Escape the dock's backdrop-filter containing block; the native view stays mounted.
+  return full ? createPortal(pane, document.body) : pane;
 }
 
 export function Dock({ kind, setKind, terminal, loginTask, browserUrl, setBrowserUrl, cwd, hidden, zoom, onCapture, toastMsg }) {
@@ -553,7 +564,7 @@ export function Usage({ usage, totals, model }) {
     <div className="usage">
       <div className="gauge" style={{ "--p": used }}>
         <div>
-          <b>{usage?.percent == null ? '—' : `${usage.estimated ? '~' : ''}${Math.round(used)}%`}</b>
+          <b>{usage?.percent == null ? '—' : `${usage.estimated ? '~' : ''}${percentLabel(used)}`}</b>
           <small>context</small>
         </div>
       </div>
@@ -563,18 +574,26 @@ export function Usage({ usage, totals, model }) {
           {usage?.tokens != null ? `${number(usage.tokens)} / ${number(usage.contextWindow)}` : "Not measured yet"}
         </div>
         <div className="stat">
-          <span>Session tokens</span>
+          <span title="Total throughput across requests, including repeated cached tokens, not context size">Session incl. cache</span>
           {number(totals.tokens)}
         </div>
         <div className="stat">
-          <span>API-equivalent cost</span>
+          <span title="Estimated from available model prices. Not a bill or subscription quota.">Session API estimate</span>
           {totals.cost ? "$" + totals.cost.toFixed(3) : "—"}
         </div>
       </div>
+      {totals.turn.reports > 0 && <div className="cacheStats">
+        <header>Latest turn <b>{totals.turn.cost > 0 ? `~$${totals.turn.cost.toFixed(3)}` : 'Unpriced'}</b></header>
+        <div className="stat"><span>New input + writes</span>{number(totals.turn.input + totals.turn.write)}</div>
+        <div className="stat"><span>Cache reads</span>{number(totals.turn.hit)}</div>
+        <div className="stat"><span>Output</span>{number(totals.turn.output)}</div>
+        <small>API estimate · not subscription usage</small>
+      </div>}
       {totals.calls>0&&<div className="cacheStats">
         <div className="stat"><span>Pi inference calls</span>{totals.calls}</div>
         {totals.reasoning>0&&<div className="stat"><span>Reported reasoning tokens</span>{number(totals.reasoning)}</div>}
         <div className="stat" title="Cumulative tool text removed from requests, not billed token savings"><span>Characters omitted</span>{number(totals.omitted)}</div>
+        <div className="stat" title="Estimated loss of at least 20k overlapping input tokens. Excludes first requests, model changes, CLI totals and compaction."><span>Possible cache misses</span>{totals.activeLosses} active · {totals.idleLosses} idle</div>
       </div>}
       <Cache totals={totals}/>
       {(claude || quota?.antigravity?.length > 0) && (

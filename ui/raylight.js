@@ -23,73 +23,79 @@ vec2 px(){return vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)/S;}
 `;
 
 const BENCH = `${COMMON}
-// Caustic brightness of light refracted by a gently wavy glass surface: 1/|det(I + kH)|,
-// H = Hessian of the surface height. Slightly different k per channel = dispersion.
+// Caustic brightness of light refracted by a gently wavy glass surface: 1/|det(I + kH)|.
 vec3 caustic(vec2 q,float t,float k){
   vec2 w0=vec2(1.3,.4),w1=vec2(-.5,1.1),w2=vec2(.8,-1.2),w3=vec2(-1.4,-.7);
-  float a0=sin(dot(w0,q)+t*.9),a1=sin(dot(w1,q)-t*.7+1.3),a2=sin(dot(w2,q)+t*.5+2.1),a3=sin(dot(w3,q)-t*1.1+.4);
+  float a0=sin(dot(w0,q)+t*.42),a1=sin(dot(w1,q)-t*.34+1.3),a2=sin(dot(w2,q)+t*.26+2.1),a3=sin(dot(w3,q)-t*.48+.4);
   mat2 H=-.34*(a0*outerProduct(w0,w0)+a1*outerProduct(w1,w1)+a2*outerProduct(w2,w2)+a3*outerProduct(w3,w3));
   vec3 c;
   for(int i=0;i<3;i++){mat2 J=mat2(1.)+k*(1.+.07*float(i-1))*H;c[i]=1./max(abs(determinant(J)),.08);}
-  return clamp((c-1.)*.085,0.,1.6);
+  return clamp((c-1.)*.075,0.,1.4);
 }
-// A ruled surface folded back on itself. Use the cross-section derivative to
-// filter its fine fibres at adaptive resolution instead of sampling a noise texture.
-vec3 silk(vec2 uv,float t,float phase,vec3 ink,vec3 highlight){
- float x=uv.x,y=uv.y;
- float centre=.28+.13*sin(5.4*x+t*.31+phase)+.095*sin(8.8*x-t*.21+phase*.61);
- float width=.11*sin(7.3*x+phase+t*.35)+.063*sin(13.*x-t*.2+phase);
- float f=(y-centre)/sqrt(width*width+.00055);
- float ax=abs(f),edge=abs(f-.81);
- float v=smoothstep(0.,1.,1.-ax);
- float contour=exp(-edge*31.)+.28*exp(-abs(f+.88)*46.);
- float q=128.*f+9.*sin(5.*f+5.*x+phase)+x*30.;
- float fibre=(.5+.5*cos(q))*(1.-smoothstep(.4,3.,fwidth(q)));
- float gleam=pow(max(0.,sin(7.5*x+t*.32+phase)),4.);
- vec3 col=mix(ink,highlight,clamp(.46+.44*f+.33*gleam,0.,1.));
- return col*((v*(.22+.13*fibre)+.065*exp(-f*f*.48))*(.68+.62*gleam)+(.06+.26*gleam)*contour+(.11+.22*gleam)*exp(-edge*6.));
+// Calm, single-sheet folded silk veil (no high-frequency moire fibres), anchored low-left.
+vec3 silk(vec2 uv,float t,vec3 ink,vec3 highlight){
+  float x=uv.x,y=uv.y;
+  float centre=.70+.10*sin(3.4*x+t*.22)+.065*sin(6.1*x-t*.15+.9);
+  float width=.11*sin(4.6*x+t*.24)+.058*sin(8.2*x-t*.14+.5);
+  float f=(y-centre)/sqrt(width*width+.0022);
+  float ax=abs(f),edge=abs(f-.84);
+  float body=smoothstep(0.,1.,1.-ax);
+  float rim=exp(-edge*22.)+.24*exp(-abs(f+.86)*32.);
+  float gleam=pow(max(0.,sin(4.4*x+t*.20+.4)),3.);
+  vec3 col=mix(ink,highlight,clamp(.42+.44*f+.26*gleam,0.,1.));
+  float fadeRight=1.-smoothstep(.15,.95,uv.x)*.45;
+  return col*((body*.22+.055*exp(-f*f*.45))*(.72+.48*gleam)+(.04+.18*gleam)*rim)*fadeRight;
 }
 void main(){
   vec2 p=px();
-  float t=T*.65;
+  float t=T*.28;
   vec3 trans=vec3(1.),caus=vec3(0.);
-  float under=0.;
-  vec3 glassT=mix(vec3(.80,.82,.87),vec3(.50,.54,.64),D);
+  vec3 glassT=mix(vec3(.88,.89,.92),vec3(.62,.65,.72),D);
   for(int i=0;i<${MAX};i++){
     if(i>=N)break;
     vec2 c=B[i].xy,b=B[i].zw;float r=P[i].x,h=P[i].y;
-    if(rr(p-c,b,r)<0.)under=max(under,h);
     float s=h/max(L.z,h+1.);
-    vec2 q=p+(L.xy-p)*s;                       // where the ray to the lamp crosses the slab's top
+    vec2 q=p+(L.xy-p)*s;
     float d=rr(q-c,b,r);
-    float w=6.+.45*h+30.*h/max(L.z-h,12.);     // soft, contact-hardening penumbra (taller slabs blur more)
+    float w=8.+.45*h+30.*h/max(L.z-h,12.);
     float occ=1.-smoothstep(-w,w,d);
     if(occ<.002)continue;
     trans*=mix(vec3(1.),glassT,occ);
-    caus+=occ*caustic((q-c)/70.+float(i)*3.7,t,.62+.3*E)*(1.-smoothstep(-26.,0.,d));
+    caus+=occ*caustic((q-c)/76.+float(i)*3.7,t,.58+.24*E)*(1.-smoothstep(-28.,0.,d));
   }
   vec2 uv=p*S/R;vec2 focus=L.xy*S/R;
-  vec2 a=uv+vec2(.026,.039)*(focus-.5);
-  vec3 lamp=LC/(1.+LC);
+  vec2 a=uv+vec2(.018,.024)*(focus-.5);
+  vec3 warmLamp=mix(vec3(1.,.824,.659),LC/(1.+LC),.38);
   float d=length(p-L.xy)/max(L.z,.01);
-  float fade=1./(1.+d*d*2.7);
-  float glow=exp(-pow(length((uv-vec2(.62,.22))*vec2(2.2,3.5)),2.));
-  vec3 haze=vec3(.083,.070,.19)*glow+vec3(.04,.09,.115)*exp(-4.*length(uv-vec2(.09,.6)));
-  vec3 ribbons=silk(a,t,0.,vec3(.075,.34,.61),vec3(.65,.92,1.))
-    +silk(a+vec2(0.,.06),t,1.35,vec3(.27,.13,.59),vec3(.72,.39,.96))
-    +silk(vec2(1.-a.x,a.y+.04),t,3.75,vec3(.2,.22,.49),mix(vec3(.24,.56,.84),lamp,.64));
-  float margins=smoothstep(.07,.35,abs(uv.x-.59));
-  vec3 soft=(.27+.64*margins)*ribbons*(1.-.32*E);
-  vec3 colour=vec3(.032,.046,.085)+haze+soft+lamp*fade*(.094+.055*E);
-  vec3 sky=vec3(.948,.962,.992)-haze*.44-soft.bgr*vec3(.34,.23,.16)+lamp*fade*.028;
-  vec3 col=mix(sky,colour,D);
-  col*=mix(vec3(1.),trans,mix(.2,.33,D));     // lighter shadows on the pale sky
-  col+=caus*fade*lamp*.076;
-  // Scattered points on a second depth plane, gently parallaxed.
-  vec2 z=(p-L.xy*.021)/47.;vec2 cell=floor(z);float star=hash(cell);
-  float r=length(fract(z)-.21-.58*vec2(star,hash(cell+7.)));
-  col+=D*smoothstep(.69,1.,star)*exp(-r*r*730.)*(.17+.11*sin(t*1.1+star*47.));
-  col+=(hash(gl_FragCoord.xy)-.5)/145.;
+  float fade=1./(1.+d*d*2.35);
+  float glow=exp(-pow(length((uv-vec2(.28,.76))*vec2(1.9,2.8)),2.));
+  vec3 haze=vec3(.106,.094,.212)*glow+vec3(.048,.056,.118)*exp(-3.4*length(uv-vec2(.76,.24)));
+  vec3 veil=silk(a,t,vec3(.165,.137,.314),vec3(.557,.525,.784));
+  vec3 darkCol=vec3(.027,.031,.051)+haze+veil*.72+warmLamp*fade*(.095+.042*E);
+  darkCol*=mix(vec3(1.),trans,.22);
+  darkCol+=caus*fade*warmLamp*.065;
+
+  // Backlit dust motes drifting gently upward inside the warm lamp cone
+  if(D>.05 && fade>.24){
+    vec2 zp=(p-L.xy*.032+vec2(0.,T*6.5))/56.;
+    vec2 cell=floor(zp);
+    float seed=hash(cell);
+    if(seed>.76){
+      vec2 jitter=.18+.64*vec2(seed,hash(cell+11.3));
+      float rd=length(fract(zp)-jitter);
+      float mote=exp(-rd*rd*680.)*(.45+.55*sin(T*.9+seed*63.));
+      float cone=smoothstep(.24,.68,fade);
+      darkCol+=vec3(1.,.87,.72)*mote*cone*.30*D;
+    }
+  }
+
+  // Sunlit gallery paper in Light Mode: #F4F2EE with subtle glass-of-water caustics
+  vec3 paper=vec3(.957,.949,.933)-vec3(.035,.032,.042)*glow-veil.bgr*vec3(.08,.07,.06);
+  paper*=mix(vec3(1.),trans,.12);
+  paper+=vec3(.96,.90,.82)*fade*.025-vec3(.038,.036,.032)*caus.r*.55;
+
+  vec3 col=mix(paper,darkCol,D);
+  col+=(hash(gl_FragCoord.xy)-.5)/150.;
   o=vec4(col,1.);
 }`;
 
@@ -175,12 +181,12 @@ function context(canvas, frag) {
   }
 }
 
-export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
+export function startLight(benchCanvas, _glintCanvas, { onLight } = {}) {
   const bench = context(benchCanvas, BENCH);
   if (!bench) return null;
-  const glints = context(glintCanvas, GLINTS);
+  const glints = null;
   const state = {
-    scale: 0.42,
+    scale: 0.34,
     energy: 0,
     target: 0,
     hibernating: false,
@@ -261,48 +267,43 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
   function tick(now) {
     frame = 0;
     if (document.hidden || state.hibernating) return;
-    const moving = now - lastMove < 950 || state.flash > 0.03;
     const raw = rafLast ? now - rafLast : 16.7;
     rafLast = now;
-    // "Keep animating in the background" (Settings → Appearance) treats a blurred window as focused.
+    // "Keep animating in the background" (Settings → Appearance) keeps fluid 60 fps even when unfocused.
     const focused = state.live || document.hasFocus();
-    // Resolution follows frame delivery, not our own pacing: rAF keeps firing every display frame,
-    // so intervals stretching past the display's refresh mean frames are being dropped.
-    // Judged on a window of 64 intervals against their median, so the jitter of 144–240 Hz displays
-    // does not read as dropped frames; a median under ~45 fps counts as overloaded on any display.
-    const interactive = focused && !state.still && moving;
-    if (interactive) frame = requestAnimationFrame(tick);
-    else timer = setTimeout(schedule, state.still || !focused ? 1500 : state.energy > .1 ? 65 : 115);
-    if (interactive && raw < 60) {
+    const active = focused && !state.still;
+    if (active) frame = requestAnimationFrame(tick);
+    // Resolution follows frame delivery: smoothly scale resolution down if overloaded instead of chopping fps.
+    if (active && raw < 60) {
       gaps[gapCount++ % gaps.length] = raw;
       if (gapCount >= gaps.length && gapCount % 32 === 0 && now > cooldown) {
         const sorted = Array.from(gaps).sort((a, b) => a - b);
         const median = sorted[gaps.length >> 1];
         const dropped = sorted.filter((x) => x > median * 1.7).length / gaps.length;
-        if ((dropped > 0.12 || median > 22) && state.scale > 0.2) {
-          state.scale = Math.max(0.2, state.scale * 0.85);
+        if ((dropped > 0.12 || median > 22) && state.scale > 0.18) {
+          state.scale = Math.max(0.18, state.scale * 0.85);
           cooldown = now + 1500;
-        } else if (dropped < 0.03 && median < 22 && state.scale < 0.6) {
-          state.scale = Math.min(0.6, state.scale * 1.06);
+        } else if (dropped < 0.03 && median < 22 && state.scale < 0.4) {
+          state.scale = Math.min(0.4, state.scale * 1.06);
           cooldown = now + 2500;
         }
       }
     }
-    // Preserve full-resolution lighting on interaction; don't poll at display Hz while idle.
-    if (interactive && drawn && now - last < 19) return;
-    const dt = Math.min(120, now - last || 25);
+    // Cap smoothly at 60 fps (avoids 3x waste on 180 Hz displays) with zero slowdown when typing or unfocused.
+    if (active && drawn && now - last < 15) return;
+    const dt = Math.min(60, now - last || 16.7);
     last = now;
     drawn = true;
     const t = state.still ? 0 : (now - start) / 1000;
-    if(n++%4===0||state.still||!focused)measure();
+    if (n++ % 12 === 0 || state.still || !focused) measure();
     const [gx, gy] = target(t);
     const k = state.still ? 1 : 1 - Math.exp(-dt / (state.pointer && now - lastMove < 3500 ? 160 : 900));
-    if(!window.getSelection()?.toString()){state.lamp[0]+=(gx-state.lamp[0])*k;state.lamp[1]+=(gy-state.lamp[1])*k;}
+    if (!window.getSelection()?.toString()) { state.lamp[0] += (gx - state.lamp[0]) * k; state.lamp[1] += (gy - state.lamp[1]) * k; }
     state.lamp[2] = state.dark ? 380 + Math.sin(t * 0.3) * 40 - 60 * state.energy : 760;
     state.energy += (state.target - state.energy) * (1 - Math.exp(-dt / 700));
     state.flash *= Math.exp(-dt / 260);
     // CSS lighting vars repaint every glass panel, so they move in ~1% steps, not every frame.
-    if (n % 3 === 0 || state.still) {
+    if (n % 4 === 0 || state.still) {
       const key = `${(state.lamp[0] / innerWidth).toFixed(2)} ${(state.lamp[1] / innerHeight).toFixed(2)} ${(Math.round(state.energy * 20) / 20).toFixed(2)}`;
       if (key !== sent) {
         sent = key;
@@ -310,7 +311,7 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
       }
     }
     draw(bench, devicePixelRatio * state.scale, t);
-    if(glints)draw(glints,Math.min(devicePixelRatio,1.45)*.85,t);
+    if (glints) draw(glints, Math.min(devicePixelRatio, 1.15) * 0.6, t);
   }
   function schedule() {
     clearTimeout(timer);
@@ -326,10 +327,14 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
     last = 0;
     schedule();
   };
+  const onFocus = () => {
+    if (state.live && frame) return;
+    wake();
+  };
   addEventListener("pointermove", move, { passive: true });
   addEventListener("resize", wake);
   document.addEventListener('visibilitychange', wake);
-  addEventListener('focus', wake);
+  addEventListener('focus', onFocus);
   schedule();
   return {
     set({ energy, dark, still, source, flash, live, hibernating }) {
@@ -353,7 +358,7 @@ export function startLight(benchCanvas, glintCanvas, { onLight } = {}) {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', wake);
-      removeEventListener('focus', wake);
+      removeEventListener('focus', onFocus);
       removeEventListener("pointermove", move);
       removeEventListener("resize", wake);
       for (const c of [bench, glints]) c?.gl.getExtension("WEBGL_lose_context")?.loseContext();

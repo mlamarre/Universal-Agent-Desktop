@@ -1,6 +1,6 @@
 # Waits until Pi Desktop is closed, installs the given build over the per-user installation
 # (install-unpacked.ps1 keeps the previous runtime as a backup), then relaunches Pi Desktop.
-param([Parameter(Mandatory = $true)][string]$Source, [int]$TimeoutHours = 12)
+param([Parameter(Mandatory = $true)][string]$Source, [int]$TimeoutHours = 12, [string]$ReadyFile = '')
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot 'update.log'
 function Log($m) {
@@ -50,6 +50,7 @@ function Wait-Closed {
 }
 
 Log "Waiting for Pi Desktop to close (source: $Source)"
+if ($ReadyFile) { [IO.File]::WriteAllText($ReadyFile, "$PID") }
 for ($attempt = 1; $attempt -le 5; $attempt++) {
   if (-not (Wait-Closed)) { Log 'Timed out waiting; nothing installed.'; exit 1 }
   Start-Sleep -Milliseconds 500

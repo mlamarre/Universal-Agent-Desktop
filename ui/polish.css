@@ -1,0 +1,723 @@
+/* ── Polish, Customisability, Accent System, Chat Refinement & Tool Bars ───────────── */
+
+:root {
+  --accent-pop: #d4521a;
+  --accent-soft: color-mix(in srgb, var(--accent-pop) 11%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent-pop) 34%, var(--rule));
+  --chat-size: 15px;
+  --chat-lh: 1.66;
+  --turn-gap: 28px;
+  --rad-sm: 0px;
+  --rad-md: 0px;
+  --rad-lg: 0px;
+  --bg-blur: 0px;
+
+  --k-read: #3b82f6;
+  --k-edit: #d97706;
+  --k-shell: #059669;
+  --k-web: #7c3aed;
+  --k-agent: #db2777;
+  --k-error: #dc2626;
+  --k-ok: #16a34a;
+}
+
+:root[data-theme="dark"] {
+  --accent-pop: #ff7b2e;
+  --accent-soft: color-mix(in srgb, var(--accent-pop) 13%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent-pop) 38%, var(--rule));
+
+  --k-read: #60a5fa;
+  --k-edit: #fbbf24;
+  --k-shell: #34d399;
+  --k-web: #a78bfa;
+  --k-agent: #f472b6;
+  --k-error: #f87171;
+  --k-ok: #4ade80;
+}
+
+/* Accent color presets */
+:root[data-accent="cobalt"] { --accent-pop: #2563eb; --ember: #2563eb; }
+:root[data-theme="dark"][data-accent="cobalt"] { --accent-pop: #5b9bff; --ember: #5b9bff; }
+
+:root[data-accent="emerald"] { --accent-pop: #059669; --ember: #059669; }
+:root[data-theme="dark"][data-accent="emerald"] { --accent-pop: #34d399; --ember: #34d399; }
+
+:root[data-accent="violet"] { --accent-pop: #7c3aed; --ember: #7c3aed; }
+:root[data-theme="dark"][data-accent="violet"] { --accent-pop: #a78bfa; --ember: #a78bfa; }
+
+:root[data-accent="rose"] { --accent-pop: #e11d48; --ember: #e11d48; }
+:root[data-theme="dark"][data-accent="rose"] { --accent-pop: #fb7185; --ember: #fb7185; }
+
+:root[data-accent="gold"] { --accent-pop: #b45309; --ember: #b45309; }
+:root[data-theme="dark"][data-accent="gold"] { --accent-pop: #eab308; --ember: #eab308; }
+
+:root[data-accent="mono"] { --accent-pop: var(--ink); --ember: var(--ink); }
+
+/* Corner roundness presets */
+:root[data-radius="sharp"] { --rad-sm: 0px; --rad-md: 0px; --rad-lg: 0px; }
+:root[data-radius="subtle"] { --rad-sm: 3px; --rad-md: 6px; --rad-lg: 8px; }
+:root[data-radius="rounded"] { --rad-sm: 6px; --rad-md: 10px; --rad-lg: 14px; }
+
+/* Reading density presets */
+:root[data-density="compact"] { --chat-lh: 1.5; --turn-gap: 18px; }
+:root[data-density="balanced"] { --chat-lh: 1.66; --turn-gap: 28px; }
+:root[data-density="relaxed"] { --chat-lh: 1.82; --turn-gap: 38px; }
+
+/* Background blur for WebGL2 horizon */
+.horizon canvas {
+  filter: blur(var(--bg-blur, 0px));
+  transition: filter 0.25s ease;
+}
+:root:not([style*="--bg-blur: 0px"]) .horizon canvas {
+  transform: scale(1.03);
+}
+
+/* Conversation width presets */
+:root[data-chat-width="narrow"] .app .thread,
+:root[data-chat-width="narrow"] .app .talk .writer {
+  width: min(100% - 64px, 600px);
+}
+:root[data-chat-width="standard"] .app .thread {
+  width: min(100% - 64px, 720px);
+}
+:root[data-chat-width="standard"] .app .talk .writer {
+  width: min(100% - 64px, 740px);
+}
+:root[data-chat-width="wide"] .app .thread,
+:root[data-chat-width="wide"] .app .talk .writer {
+  width: min(100% - 64px, 940px);
+}
+:root[data-chat-width="full"] .app .thread,
+:root[data-chat-width="full"] .app .talk .writer {
+  width: calc(100% - 56px);
+}
+
+/* Hide timestamps/token counts when toggled off */
+:root[data-show-meta="off"] .app .thread .actions small {
+  display: none !important;
+}
+
+/* ── Chat Transcript: CLI-style square user prompt bar (matches .warning / .resumeBar) ── */
+:root .app .thread article.user {
+  margin: var(--turn-gap) 0 16px;
+}
+:root .app .thread .bubble {
+  position: relative;
+  width: 100%;
+  max-width: none !important;
+  padding: 10px 14px 10px 30px !important;
+  border: 0 !important;
+  border-left: 1px solid var(--ink) !important;
+  border-radius: 0 !important;
+  background: color-mix(in srgb, var(--sheet) 70%, var(--wash)) !important;
+  font: 400 var(--chat-size) / var(--chat-lh) var(--serif) !important;
+  color: var(--ink) !important;
+  box-shadow: none !important;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+:root .app .thread .bubble::before {
+  content: ">";
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  font: 500 12px / calc(var(--chat-size) * var(--chat-lh)) var(--type);
+  color: var(--quiet);
+  user-select: none;
+  pointer-events: none;
+}
+:root .app .thread .bubble:hover {
+  background: color-mix(in srgb, var(--sheet) 78%, var(--wash-strong)) !important;
+}
+
+/* Message style: Cards */
+:root[data-msg-style="cards"] .app .thread .bubble {
+  padding: 11px 16px !important;
+  border: 1px solid var(--rule-strong) !important;
+  border-radius: var(--rad-md) !important;
+  background: color-mix(in srgb, var(--sheet) 84%, transparent) !important;
+}
+:root[data-msg-style="cards"] .app .thread .bubble::before {
+  display: none;
+}
+:root[data-msg-style="cards"] .app .thread article.assistant {
+  padding: 15px 18px 10px !important;
+  margin: 0 0 14px !important;
+  border: 1px solid var(--rule) !important;
+  border-radius: var(--rad-md) !important;
+  background: color-mix(in srgb, var(--sheet) 74%, transparent) !important;
+  box-shadow: none !important;
+}
+:root[data-msg-style="cards"] .app .thread article.assistant:has(> .tool):not(:has(.markdown)):not(:has(.warning)) {
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+/* Message style: Minimal */
+:root[data-msg-style="minimal"] .app .thread .bubble {
+  padding: 2px 0 2px 16px !important;
+  border: 0 !important;
+  border-left: 1px solid var(--rule-strong) !important;
+  border-radius: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+:root[data-msg-style="minimal"] .app .thread .bubble::before {
+  display: none;
+}
+
+/* Assistant byline & vendor color accents */
+:root .app .thread .byline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  font: 500 11px/1.4 var(--type) !important;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+:root .app .thread .byline span {
+  font: 400 10.5px var(--type);
+  color: var(--faint);
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+:root .app .thread .byline .spark {
+  width: 7px;
+  height: 7px;
+  border-radius: 50% !important;
+  background: var(--accent-pop);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent-pop) 45%, transparent);
+}
+:root[data-color-accents="on"] .app .thread article[data-vendor="claude"] .byline .spark {
+  background: #e07a52;
+  box-shadow: 0 0 8px rgba(224, 122, 82, 0.45);
+}
+:root[data-color-accents="on"] .app .thread article[data-vendor="gemini"] .byline .spark {
+  background: #60a5fa;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.45);
+}
+:root[data-color-accents="on"] .app .thread article[data-vendor="gpt"] .byline .spark {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.45);
+}
+:root[data-color-accents="on"] .app .thread article[data-vendor="local"] .byline .spark {
+  background: #a78bfa;
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.45);
+}
+:root[data-color-accents="off"] .app .thread .byline .spark {
+  background: var(--quiet);
+  box-shadow: none;
+}
+
+/* Markdown typography & visual hierarchy */
+:root .app .thread .markdown {
+  font: 400 var(--chat-size) / var(--chat-lh) var(--serif);
+}
+:root .app .thread .markdown :is(h1, h2, h3) {
+  color: var(--ink);
+  font-weight: 600;
+}
+:root .app .thread .markdown :not(pre) > code {
+  padding: 0.1em 0.38em;
+  border-radius: var(--rad-sm) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-pop) 18%, var(--rule));
+  background: color-mix(in srgb, var(--accent-pop) 8%, var(--wash-strong));
+  font-size: 0.84em;
+}
+:root[data-color-accents="off"] .app .thread .markdown :not(pre) > code {
+  border-color: var(--rule);
+  background: var(--wash-strong);
+}
+:root .app .thread .markdown blockquote {
+  margin: 1em 0;
+  padding: 8px 14px 8px 16px;
+  border-left: 2.5px solid var(--accent-pop);
+  border-radius: 0 var(--rad-sm) var(--rad-sm) 0 !important;
+  background: color-mix(in srgb, var(--sheet) 65%, var(--accent-pop) 4%);
+  color: var(--quiet);
+}
+:root .app .code {
+  border-radius: var(--rad-md) !important;
+  border: 1px solid var(--rule-strong) !important;
+  background: color-mix(in srgb, var(--sheet) 88%, transparent) !important;
+  overflow: hidden;
+  margin: 12px 0;
+}
+:root .app .code > :first-child:not(pre) {
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--wash) 80%, transparent);
+  border-bottom: 1px solid var(--rule);
+}
+:root .app .tableWrap {
+  border-radius: var(--rad-sm) !important;
+  border: 1px solid var(--rule) !important;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+:root .app .markdown th {
+  padding: 8px 14px;
+  background: var(--wash) !important;
+  color: var(--quiet);
+  font-weight: 500;
+}
+:root .app .markdown td {
+  padding: 7px 14px;
+}
+:root .app .markdown tbody tr:hover td {
+  background: var(--wash) !important;
+}
+
+/* ── Tool Use Bars: Inline Tool & Turn Summary (details.tool / details.turnTools) ── */
+:root .app .thread :is(details.turnTools, details.tool) {
+  margin: 7px 0;
+  border: 1px solid var(--rule) !important;
+  border-radius: var(--rad-md) !important;
+  background: color-mix(in srgb, var(--sheet) 76%, transparent) !important;
+  overflow: hidden;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+:root .app .thread :is(details.turnTools, details.tool):hover {
+  border-color: var(--rule-strong) !important;
+  background: color-mix(in srgb, var(--sheet) 92%, transparent) !important;
+}
+:root .app .thread details.turnTools[open] {
+  padding: 0 !important;
+  margin-left: 0 !important;
+  border: 1px solid var(--rule-strong) !important;
+}
+:root .app .thread :is(details.turnTools, details.tool) > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 11px !important;
+  list-style: none;
+  cursor: pointer;
+  color: var(--quiet);
+  user-select: none;
+}
+:root .app .thread details.tool.running {
+  border-color: var(--accent-border) !important;
+  background: color-mix(in srgb, var(--sheet) 86%, var(--accent-pop) 5%) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-pop) 14%, transparent);
+}
+:root .app .thread details.tool[data-kind="error"],
+:root .app .thread details.turnTools.hasError {
+  border-color: color-mix(in srgb, var(--k-error) 36%, var(--rule)) !important;
+}
+
+/* Colored kind dot */
+.toolDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50% !important;
+  background: var(--k-read);
+}
+details.tool[data-kind="edit"] .toolDot { background: var(--k-edit); }
+details.tool[data-kind="shell"] .toolDot { background: var(--k-shell); }
+details.tool[data-kind="web"] .toolDot { background: var(--k-web); }
+details.tool[data-kind="agent"] .toolDot { background: var(--k-agent); }
+details.tool[data-kind="error"] .toolDot,
+details.turnTools.hasError > summary .toolDot { background: var(--k-error); }
+details.turnTools:not(.hasError) > summary .toolDot { background: var(--accent-pop); }
+details.tool.running .toolDot {
+  background: var(--accent-pop);
+  animation: pulseDot 1.3s ease-in-out infinite;
+}
+:root[data-color-accents="off"] .toolDot {
+  background: var(--quiet) !important;
+}
+
+:root .app .thread details.tool summary strong {
+  flex: none;
+  font: 500 11.5px var(--type);
+  color: var(--ink);
+}
+:root .app .thread details.tool > summary > .toolHint {
+  flex: 1 1 0%;
+  min-width: 0;
+  font: 400 11px var(--type);
+  color: var(--faint);
+}
+:root .app .thread details.tool > summary > .toolStatus {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+}
+:root .app .thread details.tool > summary > .toolStatus svg {
+  width: 13px;
+  height: 13px;
+}
+:root .app .thread details.tool[open] > summary svg {
+  transform: none;
+}
+:root .app .thread details.tool summary .success {
+  color: var(--k-ok) !important;
+}
+:root .app .thread details.tool summary .error,
+:root .app .thread details.turnTools .error {
+  color: var(--k-error) !important;
+  flex: none;
+  margin-left: auto;
+}
+:root .app .thread details.tool.running summary .spin {
+  color: var(--accent-pop) !important;
+}
+:root[data-color-accents="off"] .app .thread details.tool summary .success {
+  color: var(--quiet) !important;
+}
+
+/* Rotating disclosure chevron on the left (right when closed, down when open) */
+:root .app .thread details > summary > .toolChevron {
+  display: block !important;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--quiet) !important;
+  transform: rotate(-90deg);
+  transition: transform 0.16s ease, color 0.15s ease;
+}
+:root .app .thread details[open] > summary > .toolChevron {
+  transform: rotate(0deg);
+  color: var(--ink) !important;
+}
+
+/* TurnTools summary pills */
+.turnToolsCount {
+  flex: none;
+  font: 500 11.5px var(--type);
+  color: var(--ink);
+}
+.turnToolsList {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+.toolPill {
+  display: inline-flex;
+  align-items: center;
+  font-style: normal;
+  font: 400 10.5px/1.3 var(--type);
+  padding: 2px 6px;
+  border-radius: var(--rad-sm) !important;
+  background: var(--wash);
+  border: 1px solid var(--rule);
+  color: var(--quiet);
+  white-space: nowrap;
+}
+:root[data-color-accents="on"] .toolPill[data-kind="edit"] {
+  color: var(--k-edit);
+  border-color: color-mix(in srgb, var(--k-edit) 25%, var(--rule));
+  background: color-mix(in srgb, var(--k-edit) 8%, transparent);
+}
+:root[data-color-accents="on"] .toolPill[data-kind="shell"] {
+  color: var(--k-shell);
+  border-color: color-mix(in srgb, var(--k-shell) 25%, var(--rule));
+  background: color-mix(in srgb, var(--k-shell) 8%, transparent);
+}
+:root[data-color-accents="on"] .toolPill[data-kind="web"] {
+  color: var(--k-web);
+  border-color: color-mix(in srgb, var(--k-web) 25%, var(--rule));
+  background: color-mix(in srgb, var(--k-web) 8%, transparent);
+}
+:root[data-color-accents="on"] .toolPill[data-kind="agent"] {
+  color: var(--k-agent);
+  border-color: color-mix(in srgb, var(--k-agent) 25%, var(--rule));
+  background: color-mix(in srgb, var(--k-agent) 8%, transparent);
+}
+.turnToolsBody {
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--ground) 36%, transparent);
+}
+.turnToolsBody details.tool {
+  margin: 5px 0;
+}
+.turnToolsBody details.tool:first-child { margin-top: 0; }
+.turnToolsBody details.tool:last-child { margin-bottom: 0; }
+
+/* Expanded Tool Drawer */
+:root .app .thread details.tool > .toolDrawer {
+  margin: 0 !important;
+  padding: 10px 12px !important;
+  border-left: 0 !important;
+  border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--ground) 45%, var(--sheet)) !important;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.toolSection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.toolSectionLabel {
+  font: 500 9.5px var(--type);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+:root .app .thread details.tool > .toolDrawer pre {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--rad-sm) !important;
+  background: color-mix(in srgb, var(--sheet) 75%, transparent) !important;
+  border: 1px solid var(--rule) !important;
+  max-height: 280px;
+  overflow: auto;
+}
+
+/* ── Live RunPulse Bar (above composer during tool use / streaming) ───────────────── */
+:root .app .runPulse {
+  position: relative;
+  margin-bottom: 10px;
+  padding: 10px 13px !important;
+  border: 1px solid var(--accent-border) !important;
+  border-left: 3px solid var(--accent-pop) !important;
+  border-radius: var(--rad-md) !important;
+  background: color-mix(in srgb, var(--sheet) 90%, var(--accent-pop) 4%) !important;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12), inset 0 1px 0 color-mix(in srgb, var(--ink) 6%, transparent);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+}
+:root .app .runPulse::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent, var(--accent-pop), transparent);
+  opacity: 0.55;
+  animation: pulseSweep 2.4s ease-in-out infinite;
+}
+.runPulseHead {
+  gap: 8px;
+  cursor: pointer;
+}
+.pulseBeacon {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50% !important;
+  background: var(--accent-pop);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: pulseDot 1.6s ease-in-out infinite;
+}
+:root .app .runPulse strong {
+  font: 500 12px var(--type) !important;
+  font-style: normal !important;
+  color: var(--ink) !important;
+}
+.pulseTag {
+  padding: 1px 6px;
+  border-radius: var(--rad-sm) !important;
+  background: var(--wash-strong);
+  color: var(--quiet) !important;
+  font: 400 10.5px var(--type);
+}
+.pulseModel {
+  color: var(--faint) !important;
+  font: 400 11px var(--type);
+}
+.pulseTimer {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--rad-sm) !important;
+  background: var(--wash-strong);
+  border: 1px solid var(--rule);
+  font: 500 10.5px var(--type);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+:root .app .runPulse .steps {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  gap: 6px;
+}
+:root .app .runPulse .steps > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px !important;
+  border-radius: var(--rad-sm) !important;
+  border: 1px solid var(--rule) !important;
+  background: var(--wash) !important;
+  font: 400 11px var(--type) !important;
+  color: var(--quiet) !important;
+}
+:root .app .runPulse .steps > span.done {
+  border-color: color-mix(in srgb, var(--k-ok) 28%, var(--rule)) !important;
+  background: color-mix(in srgb, var(--k-ok) 9%, transparent) !important;
+  color: var(--ink) !important;
+}
+:root .app .runPulse .steps > span.done svg {
+  color: var(--k-ok) !important;
+}
+:root .app .runPulse .steps > span.now {
+  border-color: var(--accent-border) !important;
+  background: var(--accent-soft) !important;
+  color: var(--ink) !important;
+}
+:root .app .runPulse .steps > span.now svg {
+  color: var(--accent-pop) !important;
+}
+:root .app .runPulse .steps > span.error {
+  border-color: color-mix(in srgb, var(--k-error) 35%, var(--rule)) !important;
+  background: color-mix(in srgb, var(--k-error) 10%, transparent) !important;
+  color: var(--k-error) !important;
+}
+:root .app .runPulse .steps > button {
+  margin-left: auto;
+  padding: 3px 8px !important;
+  border-radius: var(--rad-sm) !important;
+  border: 1px solid var(--rule) !important;
+  background: var(--wash) !important;
+  color: var(--ink) !important;
+  text-decoration: none !important;
+  font: 500 11px var(--type) !important;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+:root .app .runPulse .steps > button:hover {
+  background: var(--wash-strong) !important;
+  border-color: var(--rule-strong) !important;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.84); }
+}
+@keyframes pulseSweep {
+  0% { transform: translateX(-60%); }
+  50% { transform: translateX(60%); }
+  100% { transform: translateX(-60%); }
+}
+
+/* ── Composer: clean neutral frame without colored focus glow ─────────────────────── */
+:root .app .composer {
+  border-radius: var(--rad-sm) !important;
+  border: 1px solid var(--rule-strong) !important;
+  background: color-mix(in srgb, var(--sheet) 94%, transparent) !important;
+  box-shadow: none !important;
+  outline: none !important;
+  transition: background 0.14s ease;
+}
+:root .app .composer.focused,
+:root .app .composer:focus-within {
+  border-color: var(--rule-strong) !important;
+  background: color-mix(in srgb, var(--sheet) 96%, transparent) !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+:root .app .composer textarea {
+  font: 400 calc(var(--chat-size) + 0.5px) / 1.5 var(--serif) !important;
+}
+:root .app .composer .send {
+  border-radius: var(--rad-sm) !important;
+  border-color: var(--ink) !important;
+  background: var(--ink) !important;
+  color: var(--ground) !important;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+:root .app .composer .send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 86%, var(--ground)) !important;
+}
+:root .app .composer .send:disabled {
+  border-color: var(--rule-strong) !important;
+  background: none !important;
+  color: var(--faint) !important;
+}
+
+/* Sidebar session hover (selected state is handled cleanly by fulgurite-chrome.css) */
+:root .app .sidebar .session {
+  border-radius: var(--rad-sm) !important;
+  position: relative;
+  transition: background 0.12s ease;
+}
+
+/* Active buttons & toggles pick up the user's accent */
+:root .app .dialogBody .toggle[aria-checked="true"],
+:root .app .inspector .toggle[aria-checked="true"] {
+  background: var(--accent-pop) !important;
+}
+:root .app .dialogBody .secondary.active,
+:root .app .inspector header button.active {
+  border-color: var(--accent-border) !important;
+  background: var(--accent-soft) !important;
+  color: var(--ink) !important;
+}
+:root .app .dialogBody .primary {
+  border-radius: var(--rad-sm) !important;
+  background: var(--accent-pop) !important;
+  color: #fff !important;
+}
+:root[data-accent="mono"] .app .dialogBody .primary {
+  color: var(--ground) !important;
+}
+:root .app .dialogBody .secondary {
+  border-radius: var(--rad-sm) !important;
+}
+
+/* ── Settings: Accent Swatches & 9-Scene Background Plate Grid ──────────────────── */
+.accentSwatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.swatchBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--rad-sm) !important;
+  border: 1px solid var(--rule-strong);
+  background: var(--wash);
+  color: var(--quiet);
+  font: 400 11.5px var(--type);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.swatchBtn:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.swatchBtn.active {
+  border-color: var(--accent-pop) !important;
+  background: var(--accent-soft) !important;
+  color: var(--ink) !important;
+}
+.swatchBtn i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50% !important;
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+:root .app .scenes.scenesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+:root .app .scenes.scenesGrid button {
+  height: 66px;
+  border-radius: var(--rad-sm) !important;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+:root .app .scenes.scenesGrid button:hover {
+  transform: translateY(-1px);
+}
+:root .app .scenes.scenesGrid [aria-pressed="true"] {
+  outline: 1px solid var(--ink) !important;
+  outline-offset: 3px;
+}

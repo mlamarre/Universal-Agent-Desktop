@@ -1,0 +1,892 @@
+/* Fulgurite — the default scene.
+   One object (the glass a session leaves), one light from the left, one hot colour.
+   Two typefaces: Serif for language, Mono for facts. Orange means heat and nothing else. */
+
+:root {
+  --ground: #e9e4da;
+  --rail: #e2ddd2;
+  --sheet: #f3efe7;
+  --rule: #2b241c1f;
+  --rule-strong: #2b241c38;
+  --ink: #1d1a16;
+  --quiet: #6b645a;
+  --faint: #9a9286;
+  --ember: #d4521a;
+  --wash: #2b241c09;
+  --serif: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --type: Mono, "JetBrains Mono", ui-monospace, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.92' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+:root[data-theme="dark"] {
+  --ground: #11100e;
+  --rail: #0d0c0b;
+  --sheet: #181614;
+  --rule: #efe6d61a;
+  --rule-strong: #efe6d630;
+  --ink: #e9e3d8;
+  --quiet: #9b9286;
+  --faint: #6c655c;
+  --ember: #ff7b2e;
+  --wash: #fff6e60a;
+}
+
+/* Ground: sand under the one light from the left (ui/fulgurite/ground.mjs). Still.
+   Light pools at the left edge and falls away to the right, as it does on the specimen. */
+:root {
+  --pool: #fff7e85c;
+  --falloff: #2b241c17;
+}
+:root[data-theme="dark"] {
+  --pool: #ffe8c80c;
+  --falloff: #0000004d;
+}
+.ground {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(115% 95% at -6% 18%, var(--pool), transparent 62%),
+    linear-gradient(90deg, transparent 38%, var(--falloff)),
+    linear-gradient(to bottom, transparent 64%, color-mix(in srgb, var(--falloff) 60%, transparent)),
+    var(--sand, none) 0 0 / 320px 320px,
+    var(--ground);
+}
+
+/* The mark: a cross-section of the tube. */
+.mark {
+  display: block;
+  flex: none;
+  width: 19px;
+  height: 19px;
+  fill: currentColor;
+}
+.signature,
+:root .app .wordmark {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 500 13px/1 var(--type);
+  letter-spacing: 0.22em;
+  color: var(--ink);
+  margin-right: auto;
+}
+.splash .signature {
+  justify-content: center;
+  font-size: 14px;
+}
+.splash .signature .mark {
+  width: 26px;
+  height: 26px;
+}
+
+/* Frame */
+:root .app {
+  --accent: var(--ink);
+  --muted: var(--quiet);
+  --line: var(--rule);
+  --copy: var(--type);
+  --ui: var(--type);
+  --mono: var(--type);
+  background: transparent;
+  color: var(--ink);
+  gap: 0;
+  padding: 0;
+  font-family: var(--type);
+  font-size: 12.5px;
+}
+:root .app .main,
+:root .app .surface,
+:root .app .work {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Sidebar */
+:root .app .sidebar {
+  border: 0;
+  border-right: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--rail);
+  box-shadow: none;
+  backdrop-filter: none;
+  padding: 14px 12px;
+  font-family: var(--type);
+}
+:root .app .sidebar > header {
+  padding: 8px 6px 20px;
+  gap: 4px;
+}
+:root .app .sidebar .navigation button {
+  border-radius: 5px;
+  min-height: 33px;
+  font: 400 12px/1.2 var(--type);
+  color: var(--ink);
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+:root .app .sidebar .navigation button:hover,
+:root .app .sidebar .session:hover {
+  background: var(--wash);
+}
+:root .app .sidebar .navigation button svg {
+  color: var(--quiet);
+  width: 15px;
+  height: 15px;
+}
+:root .app .sidebar .navigation button.new {
+  border: 1px solid var(--rule-strong);
+  background: transparent;
+  color: var(--ink);
+}
+:root .app .navigation kbd {
+  font: 400 10.5px var(--type);
+  letter-spacing: 0;
+  color: var(--faint);
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+:root .app :is(.sidebar .etched, .sectionLabel) {
+  font: 400 10.5px/1.4 var(--type);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+:root .app .sidebar .session {
+  border-radius: 5px;
+  min-height: 34px;
+}
+:root .app .sidebar .session > button {
+  gap: 10px;
+}
+:root .app .sidebar .session .ellipsis {
+  font: 400 13.5px/1.3 var(--serif);
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+:root .app .sidebar .session small {
+  font: 400 10.5px var(--type);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+:root .app .sidebar .session small.stall {
+  color: var(--quiet);
+}
+:root .app .sidebar .session.selected {
+  background: var(--wash);
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+:root .app .sidebar .engine {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+:root .app .sidebar .updateNow {
+  background: none;
+  border: 0;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 11.5px;
+}
+
+/* Active session indicator dot in the sidebar. */
+.sessionDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ember);
+}
+.sessionDot[data-state="running"] {
+  box-shadow: 0 0 4px var(--ember);
+}
+.sessionDot[data-state="cooling"] {
+  animation: dot-cool 60s linear forwards;
+}
+@keyframes dot-cool {
+  0% { background: #fff3d6; opacity: 1; }
+  6% { background: #ffc062; opacity: 1; }
+  25% { background: #ff7b2e; opacity: 1; }
+  60% { background: #a8321a; opacity: 0.7; }
+  100% { background: transparent; opacity: 0; }
+}
+
+/* A session's silhouette. Running: the tip is hot. Just finished: it cools for a minute. */
+.glyph {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+  stroke: var(--quiet);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.session.selected .glyph {
+  stroke: var(--ink);
+}
+.glyph .tipGlow {
+  stroke: none;
+  fill: var(--ember);
+}
+.glyph[data-state="running"] .tipGlow {
+  filter: drop-shadow(0 0 2.5px var(--ember));
+}
+.glyph[data-state="cooling"] .tipGlow {
+  animation: glyph-cool 60s linear forwards;
+}
+@keyframes glyph-cool {
+  0% { fill: #fff3d6; }
+  6% { fill: #ffc062; }
+  25% { fill: #ff7b2e; }
+  60% { fill: #a8321a; }
+  100% { fill: transparent; }
+}
+
+/* Top bar */
+:root .app .top {
+  height: 50px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  font: 400 12px var(--type);
+}
+:root .app .top :is(button, .chip) {
+  border-radius: 5px;
+  box-shadow: none;
+  background: none;
+  border-color: transparent;
+  font-family: var(--type);
+  color: var(--ink);
+}
+:root .app .top button:hover {
+  background: var(--wash);
+}
+:root .app .top .title {
+  font: 400 14px var(--serif);
+}
+
+/* Home: one specimen on the ground, its label, and the composer. */
+:root .app .work.welcome {
+  padding: 0;
+  overflow: hidden;
+  container-type: size;
+}
+:root .app .intro.plate {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+  animation: none;
+}
+.plate .specimen {
+  position: absolute;
+  inset: 0 1% 0 26%;
+}
+.specimen canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.4s ease-out;
+}
+.specimen[data-ready] canvas {
+  opacity: 1;
+}
+.plate .label {
+  position: absolute;
+  left: clamp(24px, 4cqw, 52px);
+  bottom: 22px;
+  max-width: min(380px, 34cqw);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font: 400 11.5px/1.55 var(--type);
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.plate .label .no {
+  color: var(--faint);
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+}
+.plate .label strong {
+  font: 400 19px/1.22 var(--serif);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  margin-bottom: 6px;
+  text-wrap: balance;
+}
+
+/* The thin section occupies the label margin, leaving the original at full scale. */
+.section-hit { position:absolute; inset:0; }
+.section-hit i {
+  position:absolute; width:23px; height:23px; transform:translate(-50%,-50%);
+  border:1px solid #fffde3; border-radius:50%; box-shadow:0 0 0 1px #211d16ad, inset 0 0 0 1px #211d16ad;
+  pointer-events:none;
+}
+.plate .section-tools {
+  position:absolute; top:5%; left:calc(-35.62% + clamp(24px,4cqw,52px));
+  width:29%; max-height:90%; overflow:auto; display:flex; flex-direction:column;
+  align-items:flex-start; gap:10px; font:400 12px/1.55 var(--type); color:var(--quiet);
+}
+.plate .section-tools > * { flex:none; }
+.plate .section-tools button {
+  border:0; background:none; padding:4px 0; color:var(--quiet); cursor:pointer; font:inherit;
+  text-underline-offset:4px; text-decoration:underline; text-decoration-color:var(--rule-strong);
+}
+.plate .section-tools button:hover { color:var(--ink); text-decoration-color:currentColor; }
+.plate .section-tools nav { display:flex; align-items:center; gap:12px; }
+.plate .section-tools nav button { text-decoration:none; font-size:17px; min-width:24px; }
+.plate .section-tools canvas { width:min(100%,190px,26vh); height:auto; margin:4px 0; }
+.plate .section-tools div { max-width:100%; overflow-wrap:anywhere; }
+.plate .section-tools strong { display:block; font:400 20px/1.25 var(--serif); color:var(--ink); margin-bottom:5px; }
+.plate:has(.section-tools canvas) .label { display:none; }
+.plate .label { overflow-wrap:anywhere; }
+.plate .label strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
+@container (max-width:640px) {
+  .plate .section-tools { left:24px; width:auto; right:24px; top:0; }
+  .plate .section-tools:has(canvas) { top:100%; max-height:126px; display:grid; grid-template-columns:auto 1fr auto; gap:3px 12px; }
+  .plate .section-tools canvas { width:76px; grid-row:1 / 3; grid-column:1; }
+  .plate .section-tools div { grid-column:2; grid-row:1; }
+  .plate .section-tools nav { grid-column:2; grid-row:2; gap:4px; }
+  .plate .section-tools button { justify-self:end; grid-column:3; }
+  .plate .section-tools nav button { min-width:20px; }
+  .plate .specimen:has(.section-tools) { bottom:146px; }
+}
+
+/* Heat at the tip of the main channel. Steady while running; one long cooling afterwards. */
+.specimen .ember {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle, #fff1d0 0 7%, #ffb057 16%, #ff6d1f55 36%, transparent 68%);
+}
+.specimen .ember[data-state="cooling"] {
+  animation: ember-cool 60s cubic-bezier(0.2, 0.7, 0.4, 1) forwards;
+}
+@keyframes ember-cool {
+  0% { opacity: 1; filter: saturate(0.6) brightness(1.5); }
+  10% { opacity: 1; filter: none; }
+  45% { opacity: 0.55; filter: hue-rotate(-14deg) saturate(1.3); }
+  100% { opacity: 0; filter: hue-rotate(-22deg) saturate(1.5); }
+}
+:root:not([data-theme="dark"]) .specimen .ember {
+  mix-blend-mode: multiply;
+  background: radial-gradient(circle, #ffd28a 0 8%, #ff7a2e 18%, #ff6d1f33 38%, transparent 66%);
+}
+
+/* Composer: a single line. The caret is the only warm thing at rest. */
+:root .app .welcome .writer {
+  width: min(100% - 48px, 760px);
+  margin: 0 auto 16px;
+  flex: none;
+}
+:root .app .composer {
+  border: 1px solid var(--rule-strong) !important;
+  border-radius: 9px !important;
+  background: var(--sheet) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 13px 16px 9px !important;
+}
+:root .app .composer.focused {
+  border-color: color-mix(in srgb, var(--ink) 45%, transparent) !important;
+}
+:root .app .composer::before,
+:root .app .composer::after {
+  display: none !important;
+}
+:root .app .composer textarea {
+  font: 400 16px/1.5 var(--serif) !important;
+  color: var(--ink);
+  caret-color: var(--ember);
+  letter-spacing: -0.003em;
+}
+:root .app .composer textarea::placeholder {
+  color: var(--faint);
+  font-style: italic;
+}
+:root .app .composer .controls {
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+:root .app .composer .controls :is(button, select) {
+  font-family: var(--type);
+  font-size: 11.5px;
+  color: var(--quiet);
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+:root .app .composer .controls button:hover {
+  color: var(--ink);
+  background: var(--wash);
+}
+:root .app .composer .mode {
+  background: none !important;
+  color: var(--quiet) !important;
+  border: 0 !important;
+}
+:root .app .composer .send {
+  background: var(--ink) !important;
+  color: var(--ground) !important;
+  border-radius: 50%;
+  box-shadow: none !important;
+}
+:root .app .composer .send:disabled {
+  background: var(--wash) !important;
+  color: var(--faint) !important;
+}
+:root .app :is(.vdot, .spark) {
+  filter: grayscale(1);
+  opacity: 0.7;
+}
+:root .app .setup {
+  border: 1px solid var(--rule-strong);
+  border-radius: 9px;
+  background: var(--sheet);
+  box-shadow: none;
+  margin-top: 10px;
+}
+:root .app .readout {
+  border: 0;
+  box-shadow: none;
+  background: none;
+  font: 400 11px var(--type);
+  color: var(--faint);
+}
+:root .app .work.welcome .readout {
+  top: 0;
+  margin-bottom: 4px;
+}
+:root .app .sidebar .engine .dot {
+  background: var(--ink);
+  box-shadow: none;
+}
+:root .app .top .chip.warn {
+  color: var(--ink);
+}
+:root .app .top .chip.warn .iris {
+  filter: grayscale(1) contrast(1.2);
+}
+:root .app .top .modeLight {
+  background: var(--faint);
+  box-shadow: none;
+}
+
+/* Conversation: a printed interview. You in italic, the agent in roman, nothing behind it. */
+:root .app .work.talk {
+  background: transparent;
+}
+:root .app .thread {
+  width: min(100% - 56px, 690px);
+  padding-top: 44px;
+}
+:root .app .thread article.user {
+  align-items: stretch;
+  margin: 34px 0 20px;
+}
+:root .app .thread article.user:first-child {
+  margin-top: 0;
+}
+:root .app .thread .bubble {
+  max-width: none;
+  max-height: none;
+  padding: 0 0 0 18px;
+  border: 0;
+  border-left: 1px solid var(--rule-strong);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font: 400 15.5px/1.55 var(--serif);
+  color: var(--ink);
+}
+:root .app .thread article.assistant {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+:root .app .thread .byline {
+  font: 400 11px var(--type);
+  color: var(--faint);
+  letter-spacing: 0.02em;
+}
+:root .app .thread .markdown {
+  font: 400 15px/1.64 var(--serif);
+  color: var(--ink);
+  font-optical-sizing: auto;
+}
+:root .app .thread .markdown :is(h1, h2, h3, h4) {
+  font-family: var(--serif);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+:root .app .thread :is(.markdown, .code) :is(code, pre, kbd) {
+  font-family: var(--type);
+}
+:root .app .thread .markdown :not(pre) > :is(code, kbd) {
+  font-size: 0.84em;
+}
+:root .app .thread :is(.markdown, .code) pre {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+:root .app .thread :is(.markdown, .code) pre code {
+  font-size: inherit;
+}
+:root .app .thread .markdown :not(pre) > code {
+  background: var(--wash);
+  border: 0;
+  border-radius: 3px;
+  padding: 0.08em 0.32em;
+}
+:root .app .thread .markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px;
+}
+:root .app .thread .code {
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  box-shadow: none;
+  background: var(--sheet);
+  overflow: hidden;
+}
+:root .app .thread .code pre {
+  border: 0;
+  border-radius: 0;
+  background: var(--sheet);
+}
+:root .app .thread details.tool {
+  border: 0;
+  border-left: 1px solid var(--rule);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding-left: 12px;
+  margin: 3px 0;
+  font: 400 11.5px/1.5 var(--type);
+  color: var(--quiet);
+  --kind: var(--quiet);
+}
+:root .app .thread details.tool summary {
+  color: var(--quiet);
+}
+:root .app .thread details.tool :is(svg, i) {
+  color: var(--faint);
+}
+
+/* Utility panes and dialogs share the same paper. */
+:root .app .inspector {
+  background: var(--rail);
+  border: 0;
+  border-left: 1px solid var(--rule);
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+:root .app .inspector .tabs button.active {
+  color: var(--ink);
+  background: var(--wash);
+}
+:root .app dialog:not(.vista, .gallery):has(.dialogBody),
+:root .app .dialogBody {
+  background: var(--sheet) !important;
+  color: var(--ink);
+  border-radius: 11px;
+  box-shadow: 0 24px 80px #0000002e;
+  font-family: var(--type);
+}
+:root .app .dialogBody h2 {
+  font: 400 24px var(--serif);
+  letter-spacing: -0.02em;
+}
+:root .app .dialogBody :is(.field, select, textarea, input) {
+  background: var(--ground);
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  font-family: var(--type);
+}
+:root .app .dialogBody .active {
+  color: var(--ink);
+  background: var(--wash);
+}
+:root .app :is(.dialogBody, .setup) .primary {
+  background: var(--ink);
+  color: var(--ground);
+  border-radius: 6px;
+}
+
+@media (max-height: 620px) {
+  .plate .label strong {
+    font-size: 16px;
+  }
+  :root .app .welcome .writer {
+    margin-bottom: 10px;
+  }
+}
+@container (max-width: 640px) {
+  .plate .specimen {
+    inset: 0 0 92px 0;
+  }
+  .plate .label {
+    max-width: none;
+    right: 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .specimen canvas {
+    transition: none;
+  }
+  .specimen .ember[data-state="cooling"],
+  .glyph[data-state="cooling"] .tipGlow {
+    animation-duration: 0.01s;
+  }
+}
+
+/* The trace in the margin of a conversation: the session's glass, drawn as it grows.
+   Each branch sits level with the tool call that made it. It only moves when a tool runs. */
+:root .app .thread {
+  position: relative;
+}
+.trace {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 34px);
+  width: 46px;
+  overflow: visible;
+  pointer-events: none;
+  stroke: var(--faint);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.trace .trunk {
+  stroke: var(--quiet);
+}
+.trace .bead {
+  stroke: none;
+  fill: var(--quiet);
+}
+.trace .tip {
+  stroke: none;
+  fill: var(--ember);
+}
+.trace[data-state="running"] .tip {
+  filter: drop-shadow(0 0 3px var(--ember));
+}
+.trace[data-state="cooling"] .tip {
+  animation: glyph-cool 60s linear forwards;
+}
+@container (max-width: 860px) {
+  .trace {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .trace {
+    display: none;
+  }
+}
+:root .app .thread .turnTools {
+  font: 400 11.5px/1.5 var(--type);
+  color: var(--quiet);
+}
+:root .app .thread .turnTools .error,
+:root .app .thread details.tool[data-kind="error"] summary {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* First opening. Lightning is never drawn: only what its light does to the ground. */
+.strike {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: #0a0908;
+  pointer-events: auto;
+  transition: opacity 0.9s ease-in-out;
+}
+.strike::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain);
+  opacity: 0.1;
+  mix-blend-mode: overlay;
+}
+.strike i {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.strike::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at 40% 35%, transparent 30%, #0a0908d0 100%);
+}
+.strike[data-phase="flash"]::before {
+  opacity: 1;
+}
+.strike .sky {
+  background: linear-gradient(to bottom, #c9d4ff2e, #c9d4ff0a 22%, transparent 48%);
+}
+.strike[data-phase="leader"] .sky {
+  animation: leader 0.8s steps(1, end) forwards;
+}
+@keyframes leader {
+  0% { opacity: 0; }
+  14% { opacity: 0.55; }
+  22% { opacity: 0.1; }
+  58% { opacity: 0.8; }
+  66% { opacity: 0; }
+  100% { opacity: 0; }
+}
+.strike .sand {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.001;
+}
+.strike[data-phase="flash"] .sand {
+  opacity: 0.95;
+}
+.strike .heat {
+  inset: auto;
+  left: var(--strike-x, 61%);
+  top: var(--strike-y, 40%);
+  width: 220px;
+  height: 220px;
+  margin: -110px 0 0 -110px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff3dc 0 5%, #ffbe6a 12%, #ff6d1f99 26%, #a8321a33 46%, transparent 70%);
+}
+.strike:is([data-phase="glow"], [data-phase="open"]) .heat {
+  animation: struck 1.9s cubic-bezier(0.2, 0.6, 0.4, 1) forwards;
+}
+@keyframes struck {
+  0% { opacity: 1; transform: scale(1.15); filter: brightness(1.6) saturate(0.5); }
+  18% { opacity: 1; transform: scale(1); filter: none; }
+  60% { opacity: 0.6; filter: hue-rotate(-16deg) saturate(1.4); }
+  100% { opacity: 0; transform: scale(0.82); filter: hue-rotate(-24deg) saturate(1.6); }
+}
+.strike[data-phase="open"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The collection: specimens laid out in a tray, each with its label. */
+.plate .label button.no {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--faint);
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+  cursor: pointer;
+}
+.plate .label button.no:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tray {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 18px clamp(20px, 4cqw, 52px) 24px;
+}
+.tray > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  font: 400 11.5px var(--type);
+  color: var(--faint);
+}
+.tray > header button {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--quiet);
+  cursor: pointer;
+}
+.tray > header button:hover {
+  color: var(--ink);
+}
+.tray .cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 28px 22px;
+}
+.tray .cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0 0 4px;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  color: var(--quiet);
+  font: 400 11px/1.5 var(--type);
+  cursor: pointer;
+}
+.tray .cell .specimen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 6px;
+}
+.tray .cell .no {
+  color: var(--faint);
+  letter-spacing: 0.08em;
+}
+.tray .cell strong {
+  font: 400 14.5px/1.3 var(--serif);
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tray .cell small {
+  font: inherit;
+  color: var(--faint);
+}
+.tray .cell:hover strong {
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px;
+}

@@ -44,3 +44,45 @@ export function shouldPollQuota({ sleeping = false, hidden = false, lastAt = 0, 
   if (sleeping || hidden) return false;
   return !lastAt || now - lastAt >= minIntervalMs;
 }
+
+export function hasLocalGpuJob(jobs) {
+  return (jobs || []).some((j) =>
+    j?.opts?.model?.startsWith("swift/") ||
+    j?.opts?.supervisor?.startsWith("swift/") ||
+    (j?.opts?.orchestration && j?.opts?.agents?.some((a) => a?.model?.startsWith("swift/"))),
+  );
+}
+
+export function shouldFreezeScenery({
+  still = false,
+  local = false,
+  reducedMotion = false,
+  paused = false,
+  sleeping = false,
+  live = false,
+  focused = true,
+} = {}) {
+  return !!(still || local || reducedMotion || paused || sleeping || (!live && !focused));
+}
+
+// Resolution & cadence targets for the WebGL2 Horizon canvas.
+// Always hold fluid frame pacing (30 fps Eco, 60 fps Fluid/Cinema) with zero focus/typing drops;
+// scale render resolution down behind translucent conversation sheets to stay light on the GPU.
+export function sceneryBudget({
+  hero = false,
+  cinema = false,
+  quality = "auto",
+  local = false,
+  chatOpacity = 86,
+} = {}) {
+  if (local) return { maxPixels: 280000, fps: 0 };
+  if (!hero) {
+    const translucent = Number(chatOpacity) < 75;
+    if (quality === "eco") return { maxPixels: translucent ? 220000 : 170000, fps: 30 };
+    if (quality === "high") return { maxPixels: translucent ? 480000 : 340000, fps: 60 };
+    return { maxPixels: translucent ? 340000 : 240000, fps: 60 };
+  }
+  if (quality === "eco") return { maxPixels: 300000, fps: 30 };
+  if (quality === "high") return cinema ? { maxPixels: 1650000, fps: 60 } : { maxPixels: 1150000, fps: 60 };
+  return { maxPixels: 620000, fps: 60 };
+}

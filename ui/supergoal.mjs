@@ -70,6 +70,7 @@ export function when(input, now = Date.now()) {
 export function verdict(row) {
   if (!row) return { kind: "error", note: "No response" };
   if (row.role === "assistant" && row.error) {
+    if (row.error.startsWith('Loop guard:')) return { kind: 'blocked', note: row.error };
     if (LIMIT.test(row.error)) return { kind: "limit", note: row.error.slice(0, 240) };
     if (/^stopped$|aborted/i.test(row.error)) return { kind: "stopped", note: row.error };
     return { kind: "error", note: row.error.slice(0, 240) };
@@ -84,7 +85,8 @@ export function verdict(row) {
     if (kind === "wait") {
       const raw = (m[2] || "30").trim();
       const minutes = /[a-z]/i.test(raw) ? duration(raw) : Number(raw);
-      return { kind, minutes: clamp(Math.round(minutes) || 30, 1, 720), note };
+      const marker = note.match(/^ready=(\.uad-ready-[a-z0-9_-]{6,64})(?:\s|$)/)?.[1];
+      return { kind, minutes: clamp(Math.round(minutes) || 30, 1, 720), note, ...(marker ? {marker} : {}) };
     }
     return { kind, note };
   }
@@ -167,7 +169,7 @@ export function protocol(goal, round, outcome) {
   SUPERGOAL: BLOCKED — <the decision or information only the user can give>`;
   const rules = `Supergoal protocol (Pi Desktop runs you in rounds and wakes you up again; you keep the same session and files):
 - Work in solid steps. Each round, make real progress, verify it, then stop.
-- Long jobs (simulations, meshing, training, builds over ~2 minutes): start them in the background with output written to a log file in the project, note the log path, and end the round with WAIT. Do not sit in a loop polling.
+- Long jobs (simulations, meshing, training, builds over ~2 minutes): start them in the background with output written to a log file in the project, note the log path, and end the round with WAIT. Do not sit in a loop polling. For early wake, have the job wrapper create a unique project-root .uad-ready-<nonce> file on exit after logging status, even on failure. End with SUPERGOAL: WAIT 15 — ready=.uad-ready-<nonce> log path (nonce: 6–64 lowercase letters/digits; timeout stays active).
 - Keep a short progress log in SUPERGOAL.md at the project root: what is done, what is running, what is next. Read it at the start of every round.${exploreNote}
 ${goal.orchestration ? "- Delegate independent pieces to workers with implement_parallel (one task per subfolder when the project has no Git) and review their results before relying on them.\n" : ""}- Never spend money, publish, delete large data or take physical actions. If one of those is required, end with BLOCKED.
 - End EVERY turn with exactly one final line, one of:
@@ -188,7 +190,7 @@ ${endLines}`;
   // Same session already has the full goal & protocol from Round 1; keep follow-up rounds compact.
   const brief = goal.goal.trim().split("\n")[0].slice(0, 180);
   const persistentTail = goal.persistent ? " Never emit DONE; try new angles, visuals/vision checks or experiments." : "";
-  return `Supergoal round ${round}. ${why}\nGoal: ${brief}\nUpdate SUPERGOAL.md and end with one line: SUPERGOAL: ${goal.persistent ? "CONTINUE | WAIT <min> | BLOCKED" : "CONTINUE | WAIT <min> | DONE | BLOCKED"} — <summary>.${persistentTail}`;
+  return `Supergoal round ${round}. ${why}\nGoal: ${brief}\nFor early wake, have background jobs touch .uad-ready-<nonce> in project root on exit; WAIT 15 — ready=.uad-ready-<nonce> log path (6+ lowercase letters/digits). Update SUPERGOAL.md and end with one line: SUPERGOAL: ${goal.persistent ? "CONTINUE | WAIT <min> | BLOCKED" : "CONTINUE | WAIT <min> | DONE | BLOCKED"} — <summary>.${persistentTail}`;
 }
 
 export function describe(goal, now = Date.now()) {

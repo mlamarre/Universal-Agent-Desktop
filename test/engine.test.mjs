@@ -115,9 +115,16 @@ test(
     assert.deepEqual(await call("search", { q: "streaming" }), [first.id]);
     await call("rename", { id: first.id, title: "Local test" });
     assert.equal((await call("load", { id: first.id })).title, "Local test");
+    const checkpoint = await call('run', { ...opts, prompt: 'checkpoint test' });
+    const from = events.length;
+    // Exceed the local fixture's working window to trigger SDK auto-compaction.
+    await call('run', { ...opts, id: checkpoint.id, prompt: 'recent turn '.repeat(9000) });
+    const statuses = events.slice(from).filter(e => e.event === 'status').map(e => e.data);
+    assert.ok(statuses.includes(`Compacting · ${model}…`));
+    assert.ok(statuses.includes('Resuming…'), JSON.stringify(statuses));
     const fork = await call("fork", { id: first.id });
     assert.notEqual(fork.id, first.id);
-    assert.equal((await call("list")).length, 2);
+    assert.equal((await call("list")).length, 3);
     const write = { ...opts, mode: 'code', ask:true,prompt: 'write test', id: fork.id };
     const denied = await call("run", write);
     assert.ok(
@@ -185,17 +192,27 @@ test(
     await writeFile(join(init.base,'hello.md'),'R'.repeat(4200));
     const trace1=await call('run',smart);
     const trace2=await call('run',{...smart,id:trace1.id});
-    const visible=JSON.stringify(f.requests.at(-1).messages);
-    assert.match(visible,/recall_output id=/);
-    assert.equal(visible.split('R'.repeat(4200)).length,2);
+    // Prefix stability: the second turn re-sends the first turn's messages byte-identically (cache hit),
+    // instead of folding the older duplicate read and re-billing the whole context.
+    const firstTurn=f.requests.at(-3).messages, last=f.requests.at(-1).messages;
+    assert.equal(JSON.stringify(last.slice(0,firstTurn.length)),JSON.stringify(firstTurn));
     assert.equal(trace2.rows.filter(r=>r.inference).length,4);
-    assert.ok(trace2.rows.at(-1).inference.omitted>3900);
     const restored=await call('load',{id:trace2.id});
     assert.equal(restored.rows.filter(r=>r.body?.includes('R'.repeat(4200))).length,2);
-    assert.equal(restored.rows.at(-1).inference.count,1);
     const dynamic=await call('run',{...smart,model:'mock/adaptive-test',level:'medium'});
     assert.deepEqual(dynamic.rows.filter(r=>r.inference).map(r=>r.inference.level),['medium','high']);
     assert.deepEqual(f.requests.slice(-2).map(r=>r.reasoning_effort),['medium','high']);
+    const beforeCut=f.requests.length;
+    const cut=await call('run',{...opts,mode:'code',prompt:'truncated write test',autoMemory:false});
+    assert.match(cut.rows.at(-1).error,/Loop guard: write hit the output limit twice/);
+    assert.equal(f.requests.length-beforeCut,2);
+    assert.match(JSON.stringify(f.requests.at(-1).messages),/small first module/);
+    await assert.rejects(readFile(join(init.base,'partial.txt')), {code:'ENOENT'});
+    const startCount=f.requests.length;
+    const loop=await call('run',{...opts,mode:'plan',prompt:'loop guard test',autoMemory:false});
+    assert.match(loop.rows.at(-1).error,/Loop guard: read/);
+    assert.equal(f.requests.length-startCount,5);
+    assert.match(JSON.stringify(f.requests.at(-1).messages),/Loop warning/);
     const wait = call("run", { ...opts, prompt: "wait test" });
     await new Promise((r) => setTimeout(r, 180));
     await assert.rejects(call("run", opts), /Finish/);

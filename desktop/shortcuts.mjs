@@ -246,15 +246,14 @@ export function shortcutTools(cwd, mode) {
     {
       name: "locate_symbol",
       label: "Locate symbol",
-      description:
-        "Instant code shortcut: find function/class/const/type definitions across the project in one call, optionally with the function body (includeBody=true) and caller locations (callers=true). Use before grep/find/read when looking up any symbol.",
+      description: "Find symbol definitions in one call; optionally include body and callers. Prefer over grep/find for symbol lookups.",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", minLength: 1, maxLength: 160, description: "Symbol name or substring to locate." },
-          path: { type: "string", maxLength: 300, description: "Optional subfolder or file to scope the search." },
-          includeBody: { type: "boolean", description: "Return the full body (up to 70 lines) of the top 3 matches in one call." },
-          callers: { type: "boolean", description: "Also return up to 20 call sites / references." },
+          query: { type: "string", minLength: 1, maxLength: 160, description: "Symbol name/substring." },
+          path: { type: "string", maxLength: 300, description: "Optional file/folder scope." },
+          includeBody: { type: "boolean", description: "Include body (<=70 lines) for top 3 matches." },
+          callers: { type: "boolean", description: "Include up to 20 references." },
         },
         required: ["query"],
         additionalProperties: false,
@@ -267,12 +266,11 @@ export function shortcutTools(cwd, mode) {
     {
       name: "project_map",
       label: "Project map",
-      description:
-        "Instant codebase overview: lists source files with line counts and key exported/defined symbols in one compact call. Use to orient quickly without multiple ls/find calls.",
+      description: "Compact codebase overview: source files, line counts, and key symbols in one call.",
       parameters: {
         type: "object",
         properties: {
-          path: { type: "string", maxLength: 300, description: "Optional subfolder to map." },
+          path: { type: "string", maxLength: 300, description: "Optional subfolder." },
           depth: { type: "integer", minimum: 1, maximum: 8 },
           maxFiles: { type: "integer", minimum: 10, maximum: 250 },
         },

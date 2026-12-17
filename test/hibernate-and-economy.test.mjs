@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hibernationState, nextWakeDelay, shouldPollQuota } from "../ui/hibernate.mjs";
+import { hibernationState, nextWakeDelay, shouldPollQuota, hasLocalGpuJob, shouldFreezeScenery, sceneryBudget } from "../ui/hibernate.mjs";
 import { contextWindow, installAdaptive } from "../desktop/adaptive.mjs";
 import { protocol, MINUTE } from "../ui/supergoal.mjs";
 import { handoff } from "../desktop/cli.mjs";
@@ -45,6 +45,31 @@ test("hibernation state machine, exact-wake scheduler and quota gating", () => {
   assert.equal(shouldPollQuota({ hidden: true, lastAt: 0, now: T0 }), false);
   assert.equal(shouldPollQuota({ sleeping: false, hidden: false, lastAt: T0 - 30000, now: T0 }), false);
   assert.equal(shouldPollQuota({ sleeping: false, hidden: false, lastAt: T0 - 200000, now: T0 }), true);
+
+  // WebGL scenery freezes completely when any local GPU model, supervisor, or orchestrated worker runs
+  assert.equal(hasLocalGpuJob([]), false);
+  assert.equal(hasLocalGpuJob([{ opts: { model: "claude-code/haiku" } }]), false);
+  assert.equal(hasLocalGpuJob([{ opts: { model: "swift/qwen4-gufo" } }]), true);
+  assert.equal(hasLocalGpuJob([{ opts: { model: "claude-code/haiku", supervisor: "swift/qwen4-gufo" } }]), true);
+  assert.equal(
+    hasLocalGpuJob([{ opts: { model: "claude-code/haiku", orchestration: true, agents: [{ model: "swift/qwen4-team" }] } }]),
+    true,
+  );
+  assert.equal(shouldFreezeScenery({ local: true, live: true, focused: true }), true);
+  assert.equal(shouldFreezeScenery({ local: false, live: true, focused: true }), false);
+
+  // Scenery budgets stay fluid (30 fps Eco, 60 fps Fluid/Cinema) while scaling resolution down behind chat
+  assert.deepEqual(sceneryBudget({ local: true, hero: true, quality: "high" }), { maxPixels: 280000, fps: 0 });
+  const convAuto = sceneryBudget({ hero: false, quality: "auto", chatOpacity: 86 });
+  const convEco = sceneryBudget({ hero: false, quality: "eco", chatOpacity: 86 });
+  const convGlass = sceneryBudget({ hero: false, quality: "auto", chatOpacity: 68 });
+  const heroAuto = sceneryBudget({ hero: true, quality: "auto" });
+  const cinemaHigh = sceneryBudget({ hero: true, cinema: true, quality: "high" });
+  assert.equal(convEco.fps, 30);
+  assert.equal(convAuto.fps, 60);
+  assert.equal(heroAuto.fps, 60);
+  assert.equal(cinemaHigh.fps, 60);
+  assert.ok(convEco.maxPixels < convAuto.maxPixels && convAuto.maxPixels < convGlass.maxPixels && convGlass.maxPixels < heroAuto.maxPixels && heroAuto.maxPixels < cinemaHigh.maxPixels);
 });
 
 test("adaptive fixes: lean 1000-char excerpt, recall_output folding, ./path normalization and initialCache", async () => {
@@ -194,17 +219,21 @@ rl.on("line", (line) => {
   const agyKey = init.models.find((m) => m.key === "antigravity/gemini-4-hydrogen-low")?.key;
   assert.ok(agyKey, "fixture agy model discovered");
   const a1 = await call("run", { cwd: init.base, mode: "plan", model: agyKey, level: "off", lean: true, prompt: "first check" });
-  // Verify Antigravity token accounting separates cache_read_tokens from input_tokens (100 - 80 = 20 fresh + 80 cache + 12 out = 112)
+  // Antigravity input_tokens is fresh input; cache_read_tokens is separate (100 fresh + 80 cache + 12 out = 192)
   const meter1 = a1.rows.at(-1).meter;
-  assert.deepEqual(meter1, { input: 20, output: 12, cacheRead: 80, cacheWrite: 0, context: 112 });
-  assert.equal(a1.rows.at(-1).tokens, 112);
-  await call("run", { id: a1.id, cwd: init.base, mode: "plan", model: agyKey, level: "off", lean: true, prompt: "second check" });
+  // Only aggregate result usage was supplied, not a step context measurement.
+  assert.deepEqual(meter1, { input: 100, output: 12, cacheRead: 80, cacheWrite: 0, cli: true, calls: 1, warm: false });
+  assert.equal(a1.usage, undefined);
+  assert.equal(a1.rows.at(-1).tokens, 192);
+  const a2 = await call("run", { id: a1.id, cwd: init.base, mode: "plan", model: agyKey, level: "off", lean: true, prompt: "second check" });
+  assert.equal(a2.rows.at(-1).meter.warm, true, "resumed warm CLI turn reports warm=true");
   await call("run", { id: a1.id, cwd: init.base, mode: "code", model: agyKey, level: "off", lean: true, prompt: "third check in code mode" });
   const calls = (await readFile(agyLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(calls.length, 3);
   const contentOf = (c) => JSON.parse(c.stdin.trim()).message.content;
   assert.ok(calls[0].argv.includes("--input-format") && calls[0].argv.includes("--disable-slash-commands"), "uses stream-json stdin and disables slash commands in lean mode");
   assert.match(contentOf(calls[0]), /<workspace-context>/, "first turn sends workspace-context");
+  assert.doesNotMatch(contentOf(calls[0]), /locate_symbol|project_map/, "CLI lean prompt omits Pi-only tool names");
   assert.doesNotMatch(contentOf(calls[1]), /<workspace-context>/, "resumed same-mode turn omits repeated workspace-context");
   assert.match(contentOf(calls[2]), /<workspace-context>/, "mode change refreshes workspace-context");
 

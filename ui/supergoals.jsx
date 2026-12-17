@@ -36,6 +36,27 @@ export function useSupergoals({ backend, ready, runRound, notify }) {
   const patch = (id, fields) => save(live.current.map((g) => (g.key === id ? { ...g, ...fields } : g)));
   const log = (g, text) => [{ at: Date.now(), text }, ...(g.log || [])].slice(0, 60);
 
+  // One filesystem notification per job. The ordinary deadline remains the
+  // fallback when WSL, a network volume or a restarted engine loses an event.
+  useEffect(() => {
+    if (!ready || owner.current !== backend) return;
+    const watches = goals.filter(g => g.state === 'sleeping' && g.last?.marker && g.cwd && g.wakeAt > Date.now());
+    let disposed = false;
+    const ids = watches.map(g => {
+      const id = crypto.randomUUID();
+      api('watchReady', {id, cwd:g.cwd, marker:g.last.marker, until:g.wakeAt}).then(found => {
+        const current = live.current.find(item => item.key === g.key);
+        if (!found || disposed || current?.state !== 'sleeping' || current.wakeAt !== g.wakeAt || current.last?.marker !== g.last.marker) return;
+        patch(g.key, {state:'ready', wakeAt:Date.now(), log:log(current, 'Completion signal received · verify job result')});
+      }).catch(() => {});
+      return id;
+    });
+    return () => {
+      disposed = true;
+      for (const id of ids) api('watchReady', {id, cancel:true}).catch(() => {});
+    };
+  }, [goals, backend, ready]);
+
   async function round(goal) {
     if (!ready || owner.current !== backend || running.current.has(goal.key)) return;
     const now = Date.now();
@@ -48,7 +69,7 @@ export function useSupergoals({ backend, ready, runRound, notify }) {
     running.current.add(goal.key);
     const number = (goal.round || 0) + 1;
     const model = modelFor(goal, now);
-    const prompt = protocol(goal, number, goal.last);
+    const prompt = goal.oneShot ? `Scheduled check (one turn). A timer or file signal is not evidence of success. Verify before reporting. Do not schedule further turns.\n${goal.goal}` : protocol(goal, number, goal.last);
     patch(goal.key, { state: "running", round: number, lastModel: model, startedAt: now });
     let out;
     try {

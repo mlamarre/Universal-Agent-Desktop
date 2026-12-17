@@ -164,7 +164,7 @@ function claudePayload(prompt, images = []) {
   return JSON.stringify({ type: "user", message: { role: "user", content: prompt } }) + "\n";
 }
 
-function args({ provider, id, level, mode, system, conversation, prompt, images=[], persist = true, lean = false, streamInput = false }) {
+function args({ provider, id, level, mode, system, conversation, prompt, images=[], persist = true, lean = false, streamInput = false, web = true }) {
   if (provider === "claude-code") {
     const a = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--strict-mcp-config"];
     if (!persist) a.push("--no-session-persistence");
@@ -174,6 +174,9 @@ function args({ provider, id, level, mode, system, conversation, prompt, images=
     if (system) a.push("--append-system-prompt", system);
     if (mode === "chat") a.push("--tools", "");
     else if (mode === "plan") a.push("--permission-mode", "plan", "--tools", "Read,Glob,Grep,WebSearch,WebFetch");
+    // Economy: only the core tools. Task/Todo/Notebook/etc. definitions cost ~12k tokens on every
+    // internal call (measured 20.4k -> 8.6k fixed context per request with Haiku).
+    else if (lean) a.push("--dangerously-skip-permissions", "--tools", "Bash,Read,Edit,Write,Glob,Grep" + (web ? ",WebFetch,WebSearch" : ""));
     else a.push("--dangerously-skip-permissions");
     if (conversation) a.push("--resume", conversation);
     if (streamInput || images.length) {
@@ -266,13 +269,13 @@ function evictOldestIdle() {
 
 // Runs one CLI turn and normalises its stream into Pi Desktop events.
 // When sessionKey is set (and persist is true), reuses a persistent warm stream-json process across turns.
-export function runTurn({ provider, id, level, mode, cwd, prompt, system, conversation, signal, on, images=[], persist = true, lean = false, sessionKey }) {
+export function runTurn({ provider, id, level, mode, cwd, prompt, system, conversation, signal, on, images=[], persist = true, lean = false, sessionKey, web = true }) {
   signal?.throwIfAborted();
   const v = vendors[provider];
   const command = locate(v.bin);
   if (!command) throw Error(`${v.label} CLI not found. Install it and sign in from Connections.`);
   const usePool = !!(sessionKey && persist);
-  const fingerprint = usePool ? JSON.stringify([provider, id, level, mode, cwd, !!lean, provider === "claude-code" ? system || "" : ""]) : "";
+  const fingerprint = usePool ? JSON.stringify([provider, id, level, mode, cwd, !!lean, !!web, provider === "claude-code" ? system || "" : ""]) : "";
   const existing = usePool ? warmPool.get(sessionKey) : null;
   const reuse = !!(
     existing &&
@@ -283,18 +286,18 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
   );
   if (existing && !reuse && !existing.busy) disposeWarmEntry(sessionKey, false);
 
-  const effectiveSystem = reuse && provider === "antigravity" ? system : system;
   const { list, stdin } = args({
     provider,
     id,
     level,
     mode,
-    system: effectiveSystem,
+    system,
     conversation,
     prompt,
     images,
     persist,
     lean,
+    web,
     streamInput: usePool,
   });
   if (provider === "antigravity" && Buffer.byteLength(stdin) > promptBudget(provider) + 4096)
@@ -374,7 +377,20 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
   return new Promise((resolve) => {
     entry.busy = true;
     entry.lastUsed = Date.now();
-    const state = { texts: [], current: "", tools: new Map(), conversation: entry.conversation || conversation, usage: null, cost: 0, error: "", limits: null, model: id };
+    const state = {
+      texts: [],
+      current: "",
+      tools: new Map(),
+      conversation: entry.conversation || conversation,
+      usage: null,
+      cost: 0,
+      error: "",
+      limits: null,
+      model: id,
+      internalCalls: 0,
+      stepUsages: [],
+      stepTotals: { input: 0, output: 0, cacheRead: 0, reasoning: 0, hasReasoning: false, count: 0 },
+    };
     let done = false,
       stopped = false,
       terminal = false,
@@ -469,8 +485,14 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
         } else if (e?.type === "message_start" && e.message?.model) state.model = e.message.model;
       } else if (m.type === "assistant" && !m.parent_tool_use_id) {
         // result.usage sums every internal API call; the last call's prompt is the real context size.
+        state.internalCalls++;
+        state.context = undefined;
         const lu = m.message?.usage;
-        if (lu) state.context = (lu.input_tokens || 0) + (lu.cache_read_input_tokens || 0) + (lu.cache_creation_input_tokens || 0) + (lu.output_tokens || 0);
+        if (lu) {
+          state.context = (lu.input_tokens || 0) + (lu.cache_read_input_tokens || 0) + (lu.cache_creation_input_tokens || 0) + (lu.output_tokens || 0);
+          if (state.stepUsages.length < 64)
+            state.stepUsages.push({ input: lu.input_tokens || 0, cacheRead: lu.cache_read_input_tokens || 0, cacheWrite: lu.cache_creation_input_tokens || 0, output: lu.output_tokens || 0 });
+        }
         if (!streamed)
           for (const b of m.message?.content || [])
             if (b.type === "text" && b.text) {
@@ -489,6 +511,7 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
         flush();
         state.conversation = m.session_id || state.conversation;
         state.usage = m.usage;
+        if (!state.internalCalls && (m.usage || m.result)) state.internalCalls = 1;
         state.cost = m.total_cost_usd || 0;
         if (m.is_error || (m.subtype && m.subtype !== "success")) state.error = m.result || m.errors?.join("\n") || m.subtype;
         terminal = true;
@@ -500,6 +523,36 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
       if (m.event === "init") state.conversation = m.conversation_id || state.conversation;
       else if (m.event === "step_update") {
         const s = m.step_update || {};
+        if (s.step_type === "agent_response" && s.state === "DONE") {
+          state.internalCalls++;
+          state.context = undefined;
+          if (s.usage) {
+            // Per-step usage: input_tokens is fresh input, cache_read_tokens is separate. The last step's
+            // sum is the real context size.
+            const su = s.usage;
+            const stepIn = su.input_tokens || 0,
+              stepCr = su.cache_read_tokens || 0,
+              stepOut = su.output_tokens || 0;
+            const stepReas = typeof su.thinking_tokens === "number" ? su.thinking_tokens : undefined;
+            state.context = stepIn + stepCr + stepOut;
+            state.stepTotals.input += stepIn;
+            state.stepTotals.cacheRead += stepCr;
+            state.stepTotals.output += stepOut;
+            if (stepReas !== undefined) {
+              state.stepTotals.reasoning += stepReas;
+              state.stepTotals.hasReasoning = true;
+            }
+            state.stepTotals.count++;
+            if (state.stepUsages.length < 64)
+              state.stepUsages.push({
+                input: stepIn,
+                cacheRead: stepCr,
+                cacheWrite: 0,
+                output: stepOut,
+                ...(stepReas !== undefined ? { reasoning: stepReas } : {}),
+              });
+          }
+        }
         if (s.step_type === "agent_response") {
           if (s.text_delta) {
             state.current += s.text_delta;
@@ -521,12 +574,43 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
         flush();
         state.conversation = r.conversation_id || state.conversation;
         const u = r.usage || {};
-        // Antigravity reports input_tokens inclusive of cache_read_tokens; separate them to match Pi/Anthropic accounting.
-        const cached = u.cache_read_tokens || 0;
-        const freshInput = Math.max(0, (u.input_tokens || 0) - cached);
-        state.usage = { input_tokens: freshInput, output_tokens: u.output_tokens || 0, cache_read_input_tokens: cached };
-        // Cumulative over the turn's model calls (≈ one per tool step + the answer); average approximates occupancy.
-        state.context = Math.round((u.input_tokens || 0) / Math.max(1, state.tools.size + 1)) + (u.output_tokens || 0);
+        // Antigravity's result.usage is cumulative across all turns in a resumed/warm conversation,
+        // whereas each step_update.usage is exact for that single model call. Prefer the per-step sum
+        // for this turn; fall back to result.usage (delta on warm reuse) only when no step usage arrived.
+        if (state.stepTotals.count > 0) {
+          state.usage = {
+            input_tokens: state.stepTotals.input,
+            output_tokens: state.stepTotals.output,
+            cache_read_input_tokens: state.stepTotals.cacheRead,
+            ...(state.stepTotals.hasReasoning ? { reasoning_tokens: state.stepTotals.reasoning } : {}),
+          };
+        } else {
+          const prev = reuse && entry.agyResultUsage ? entry.agyResultUsage : null;
+          const grew =
+            prev &&
+            ((u.input_tokens || 0) > prev.input ||
+              (u.output_tokens || 0) > prev.output ||
+              (u.cache_read_tokens || 0) > prev.cacheRead);
+          state.usage = {
+            input_tokens: grew ? Math.max(0, (u.input_tokens || 0) - prev.input) : u.input_tokens || 0,
+            output_tokens: grew ? Math.max(0, (u.output_tokens || 0) - prev.output) : u.output_tokens || 0,
+            cache_read_input_tokens: grew ? Math.max(0, (u.cache_read_tokens || 0) - prev.cacheRead) : u.cache_read_tokens || 0,
+            ...(typeof u.thinking_tokens === "number"
+              ? { reasoning_tokens: grew ? Math.max(0, u.thinking_tokens - prev.reasoning) : u.thinking_tokens }
+              : {}),
+          };
+        }
+        if (r.usage) {
+          entry.agyResultUsage = {
+            input: u.input_tokens || 0,
+            output: u.output_tokens || 0,
+            cacheRead: u.cache_read_tokens || 0,
+            reasoning: u.thinking_tokens || 0,
+          };
+        }
+        if (!state.internalCalls && (r.usage || r.response)) state.internalCalls = 1;
+        // result.usage may cover many calls or the entire warm conversation.
+        // Without a step measurement context is unknown, not the turn total.
         if (r.status !== "SUCCESS") state.error = r.error || r.finished_reason || "Antigravity turn failed";
         terminal = true;
         finalText(r.response);
@@ -552,13 +636,85 @@ export function runTurn({ provider, id, level, mode, cwd, prompt, system, conver
   });
 }
 
+// CLI usage sums every vendor-internal call. Pi's preflight treats the last
+// assistant usage as a single context snapshot, even after switching providers.
+// Estimate the actual imported transcript instead. Do not mutate persisted meters.
+export function cliHandoffMessages(messages, estimateTokens) {
+  // Preflight sees the last assistant even on abort. The estimator skips
+  // aborted/failed messages and scans back to the last valid measurement.
+  const targets = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const {role,api,usage,stopReason} = messages[i];
+    if (role !== 'assistant' || !usage) continue;
+    if (api === 'cli') targets.push(i);
+    if (stopReason !== 'error' && stopReason !== 'aborted' &&
+        (api === 'cli' || usage.totalTokens || usage.input || usage.output || usage.cacheRead || usage.cacheWrite)) break;
+  }
+  if (!targets.length) return messages;
+  const copy = messages.slice();
+  let total = 0, cursor = 0;
+  for (const i of targets.reverse()) {
+    while (cursor <= i) total += estimateTokens(messages[cursor++]);
+    const m = messages[i];
+    copy[i] = {...m, usage:{...m.usage, totalTokens:Math.max(1,total)}};
+  }
+  return copy;
+}
+
+// Pi uses three different read paths: initial messages, projected estimates,
+// and raw branch entries for prepareCompaction. Keep the view local to this SDK
+// session. Bind writes to the original manager so disk and UAD meters stay raw.
+export function cliHandoffManager(sm, estimateTokens) {
+  if (!sm.getBranch().some(e => e.message?.api === 'cli')) return sm;
+  let cache;
+  function view() {
+    const leaf = sm.getLeafId();
+    if (cache && cache.leaf === leaf) return cache;
+    const projection = sm.buildSessionProjection();
+    const messages = cliHandoffMessages(projection.messages, estimateTokens);
+    const replacements = new Map();
+    if (messages !== projection.messages) {
+      let index = 0;
+      for (const entry of projection.entries) {
+        if (entry.messages.length === 1 && messages[index] !== projection.messages[index])
+          replacements.set(entry.sourceEntry.id,messages[index]);
+        index += entry.messages.length;
+      }
+    }
+    const replace = entry => replacements.has(entry.id) ? {...entry,message:replacements.get(entry.id)} : entry;
+    const entries = replacements.size ? projection.entries.map(entry => {
+      const msg = replacements.get(entry.sourceEntry.id);
+      return msg ? {...entry,sourceEntry:replace(entry.sourceEntry),messages:[msg]} : entry;
+    }) : projection.entries;
+    cache = {leaf, projection:{...projection,entries,messages},replace};
+    return cache;
+  }
+  const reads = {
+    buildSessionProjection: () => view().projection,
+    buildSessionContext: () => {
+      const {messages,thinkingLevel,model} = view().projection;
+      return {messages,thinkingLevel,model};
+    },
+    getBranch: from => {
+      const branch = sm.getBranch(from);
+      return from && from !== sm.getLeafId() ? branch : branch.map(view().replace);
+    },
+  };
+  return new Proxy(sm,{get(target,key) {
+    if (Object.hasOwn(reads,key)) return reads[key];
+    const value = target[key];
+    return typeof value === 'function' ? value.bind(target) : value;
+  }});
+}
+
 // Pi assistant message shape, so later turns on any provider can read this history.
 export function assistantMessage(provider, result) {
   const u = result.usage || {};
   const input = u.input_tokens || 0,
     output = u.output_tokens || 0,
     cacheRead = u.cache_read_input_tokens || 0,
-    cacheWrite = u.cache_creation_input_tokens || 0;
+    cacheWrite = u.cache_creation_input_tokens || 0,
+    reasoning = typeof u.reasoning_tokens === "number" ? u.reasoning_tokens : undefined;
   return {
     role: "assistant",
     content: result.text ? [{ type: "text", text: result.text }] : [],
@@ -571,7 +727,10 @@ export function assistantMessage(provider, result) {
       cacheRead,
       cacheWrite,
       totalTokens: input + output + cacheRead + cacheWrite,
+      ...(reasoning !== undefined ? { reasoning } : {}),
       ...(result.context > 0 ? { context: result.context } : {}),
+      ...(result.internalCalls > 0 ? { calls: result.internalCalls } : {}),
+      ...(typeof result.warm === "boolean" ? { warm: result.warm } : {}),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: result.cost || 0 },
     },
     stopReason: result.stopped ? "aborted" : result.error && !result.text ? "error" : "stop",

@@ -1,0 +1,847 @@
+/* Canon design layer — unified tokens, quiet glass surfaces, disciplined typography,
+   and compositor-friendly craft across Studio, Tide, and Summit (Dark & Light). */
+
+:root {
+  --font-ui: Manrope, Inter, system-ui, sans-serif;
+  --font-accent: Newsreader, Serif, Georgia, serif;
+  --mono: Mono, ui-monospace, monospace;
+  --copy: var(--ui, Manrope), Inter, system-ui, sans-serif;
+
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-2xl: 20px;
+  --r-pill: 999px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t1: 120ms;
+  --t2: 200ms;
+
+  /* Light theme tokens */
+  --canvas: #f3f2ee;
+  --paper: rgba(255, 255, 255, 0.84);
+  --nav: rgba(16, 20, 32, 0.038);
+  --ink: #14161c;
+  --muted: #4f5563;
+  --sub: #6f7482;
+  --line: rgba(16, 20, 32, 0.08);
+  --edge: rgba(16, 20, 32, 0.13);
+  --hover: rgba(16, 20, 32, 0.045);
+  --active: rgba(16, 20, 32, 0.08);
+
+  --accent: #a9481f;
+  --tint: rgba(169, 72, 31, 0.09);
+  --green: #1d7a5a;
+  --warn: #9a6212;
+  --danger: #b4372c;
+  --button: #15171d;
+  --button-ink: #ffffff;
+
+  --glass: rgba(255, 255, 255, 0.8);
+  --glass-hi: rgba(255, 255, 255, 0.6);
+  --glass-rim: rgba(255, 255, 255, 0.88);
+  --glass-dark-rim: rgba(16, 20, 32, 0.05);
+  --e1: 0 1px 2px rgba(16, 20, 32, 0.045), 0 12px 30px -18px rgba(16, 20, 32, 0.2);
+  --e2: 0 1px 2px rgba(16, 20, 32, 0.055), 0 24px 56px -28px rgba(16, 20, 32, 0.28);
+  --veil: 247 246 243;
+  --scene-glow: #a9481f;
+
+  font-family: var(--copy);
+  letter-spacing: -0.004em;
+}
+
+:root[data-theme="dark"] {
+  --canvas: #06080d;
+  --paper: rgba(13, 16, 24, 0.8);
+  --nav: rgba(255, 255, 255, 0.038);
+  --ink: #eceef2;
+  --muted: #a3a9b7;
+  --sub: #787f90;
+  --line: rgba(255, 255, 255, 0.07);
+  --edge: rgba(255, 255, 255, 0.11);
+  --hover: rgba(255, 255, 255, 0.05);
+  --active: rgba(255, 255, 255, 0.085);
+
+  --accent: #f0a47e;
+  --tint: rgba(240, 164, 126, 0.12);
+  --green: #7fd6b0;
+  --warn: #e9b45e;
+  --danger: #f07a6e;
+  --button: #f3efe9;
+  --button-ink: #0b0d12;
+
+  --glass: rgba(12, 15, 22, 0.76);
+  --glass-hi: rgba(255, 255, 255, 0.03);
+  --glass-rim: rgba(255, 255, 255, 0.075);
+  --glass-dark-rim: rgba(0, 0, 0, 0.32);
+  --e1: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 14px 36px -18px rgba(0, 0, 0, 0.62);
+  --e2: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 28px 64px -28px rgba(0, 0, 0, 0.78);
+  --veil: 11 14 21;
+  --scene-glow: #f0a47e;
+}
+
+:root[data-scene="tide"] {
+  --scene-glow: #f3a77a;
+}
+:root[data-scene="summit"] {
+  --scene-glow: #9fd9cb;
+}
+:root[data-scene="studio"] {
+  --scene-glow: #b9a6ff;
+}
+:root[data-theme="light"][data-scene="tide"] {
+  --scene-glow: #b85a2b;
+}
+:root[data-theme="light"][data-scene="summit"] {
+  --scene-glow: #3b7c74;
+}
+:root[data-theme="light"][data-scene="studio"] {
+  --scene-glow: #6d5bb8;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--scene-glow) 30%, transparent);
+}
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* Remove legacy fixed radial-gradient backgrounds that force scroll repaints */
+.glass,
+.sidebar,
+.inspector,
+.dock,
+.composer,
+.deck .panel,
+.dialogBody,
+.slash,
+.toast,
+.readout,
+.resumeBar,
+.bubble {
+  background-attachment: scroll;
+}
+
+/* ---------- Typography discipline (400 / 500 / 600, Mono for code/numbers only) ---------- */
+.etched,
+.sectionLabel,
+.deck header > span,
+.dock > header small {
+  font-family: var(--copy);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sub);
+}
+
+/* ---------- E1 Primary Chrome: Sidebar & Inspector ---------- */
+.app .sidebar {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--e1);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  padding-inline: 10px;
+}
+.app:has(.horizon) .sidebar,
+.app:has(.horizon) .inspector {
+  background: rgb(var(--veil) / 82%) !important;
+  border: 1px solid var(--line);
+  box-shadow: var(--e1);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+}
+.app .inspector {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--e1);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+}
+
+.sidebar header {
+  height: 48px;
+  gap: 6px;
+}
+.sidebar header .etched {
+  font-family: var(--copy);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.008em;
+  text-transform: none;
+  color: var(--ink);
+  padding-left: 6px;
+}
+
+/* Quiet Update pill (never louder than New session) */
+.updateNow {
+  height: 22px;
+  padding: 0 9px 0 8px;
+  border: 0 !important;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  color: var(--accent);
+  font-family: var(--copy);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+.updateNow::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.updateNow:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Sidebar navigation & sessions */
+.navigation {
+  gap: 2px;
+  margin: 2px 0 10px;
+}
+.navigation button,
+.session > button {
+  height: 32px;
+  border-radius: var(--r-sm);
+  font-family: var(--copy);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: background var(--t1) var(--ease), color var(--t1) var(--ease);
+}
+.navigation button:hover,
+.session > button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.navigation .new {
+  height: 35px;
+  background: var(--nav);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.navigation .new:hover {
+  background: var(--active);
+  border-color: var(--edge);
+}
+.navigation .new svg {
+  color: var(--accent);
+}
+.navigation kbd,
+.navigation small {
+  font-family: var(--copy);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity var(--t1) var(--ease);
+}
+.navigation button:hover :is(kbd, small),
+.navigation button:focus-visible :is(kbd, small) {
+  opacity: 0.6;
+}
+.session > button small {
+  font-family: var(--copy);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.session .vdot {
+  display: none;
+}
+.session.running .vdot,
+.session.selected .vdot {
+  display: block;
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+  box-shadow: none;
+  opacity: 0.9;
+}
+.session.selected > button {
+  background: var(--active);
+  color: var(--ink);
+}
+.session.selected::before {
+  display: none;
+}
+.sidebar .engine {
+  border-radius: var(--r-md);
+  padding: 8px 9px;
+  margin: 4px 0 8px;
+}
+.sidebar .engine small {
+  font-family: var(--copy);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+
+/* ---------- Top bar: calm borderless controls, zero per-chip blur ---------- */
+.app .top {
+  height: 44px;
+  gap: 4px;
+}
+.top .folder,
+.top .title {
+  font-size: 13px;
+  font-weight: 500;
+}
+.top .chip {
+  height: 28px;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-family: var(--copy);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  transition: background var(--t1) var(--ease), color var(--t1) var(--ease);
+}
+.top .chip:disabled {
+  opacity: 0.54;
+}
+.top .chip:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.top .chip.on {
+  background: var(--active);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+.top .chip .modeLight {
+  width: 5px;
+  height: 5px;
+  opacity: 0;
+  box-shadow: none;
+  transition: opacity var(--t1) var(--ease);
+}
+.top .chip.on .modeLight {
+  opacity: 1;
+  background: var(--accent);
+  box-shadow: none;
+}
+.top .chip.warn:not(.on) {
+  background: transparent;
+  border: 0;
+  color: var(--warn);
+}
+.top .chip.warn:not(.on) .iris {
+  color: var(--warn);
+}
+.top .chip.warn:not(.on):hover {
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.top .teamBtn {
+  height: 28px;
+  border-radius: var(--r-pill);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0 10px;
+}
+.top .teamBtn:hover,
+.top .teamBtn.active {
+  background: var(--hover);
+  color: var(--ink);
+}
+.top .teamBtn.active {
+  color: var(--accent);
+}
+.app:has(.horizon) .top :is(.folder, .title, .divider, .chip:not(.warn), .teamBtn, .iconBtn) {
+  color: color-mix(in srgb, var(--ink) 82%, transparent);
+}
+.app:has(.horizon) .top :is(.chip:hover, .teamBtn:hover, .iconBtn:hover, .folder:hover) {
+  color: var(--ink);
+  background: rgb(var(--veil) / 48%);
+}
+.app:has(.horizon) .top .chip.on {
+  background: rgb(var(--veil) / 68%);
+  color: var(--ink);
+}
+
+/* ---------- Horizon legibility moves into shaders (kills full-screen CSS layer) ---------- */
+.horizon:after {
+  display: none;
+}
+
+/* ---------- Hero & Welcome ---------- */
+.intro .whisper {
+  font-family: var(--copy);
+  font-weight: 500;
+  font-size: clamp(30px, 2.9vw, 44px);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  color: var(--ink);
+  margin: 0 auto 10px;
+}
+.intro .whisper em {
+  font-family: var(--font-accent);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 1.08em;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  padding-right: 4px;
+}
+.app:has(.horizon) .overlook .whisper {
+  font-weight: 500 !important;
+  font-size: clamp(30px, 3vw, 46px) !important;
+  letter-spacing: -0.028em !important;
+  color: #f6f7fa !important;
+  text-shadow: 0 2px 26px rgba(5, 8, 16, 0.36) !important;
+  margin: 12px auto 8px !important;
+}
+:root[data-theme="light"] .app:has(.horizon) .overlook .whisper {
+  color: #141822 !important;
+  text-shadow: 0 1px 18px rgba(255, 255, 255, 0.52) !important;
+}
+/* Redundant with top bar & readout */
+.intro .meta {
+  display: none;
+}
+.filament {
+  width: clamp(96px, 14vh, 132px);
+  margin: 0 auto 12px;
+  filter: none;
+}
+
+/* Quiet corner scene controls (full opacity on hover & in cinema vista) */
+.sceneRail {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  z-index: 12;
+  opacity: 0.58;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgb(var(--veil) / 78%);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  box-shadow: var(--e1);
+  padding: 3px;
+  transition: opacity var(--t2) var(--ease);
+}
+.sceneRail:hover,
+.sceneRail:focus-within {
+  opacity: 1;
+}
+.app dialog.vista[open] .sceneRail {
+  position: static;
+  opacity: 1;
+  background: rgb(var(--veil) / 86%);
+}
+.deckToggle {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgb(var(--veil) / 74%);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  box-shadow: var(--e1);
+  font-weight: 500;
+  color: var(--muted);
+}
+.deckToggle:hover {
+  color: var(--ink);
+  background: rgb(var(--veil) / 90%);
+}
+@media (max-width: 1120px) {
+  .sceneRail {
+    bottom: 50px;
+    right: 16px;
+  }
+}
+
+/* ---------- E2 Composer & Solid-Disc Send Button ---------- */
+.composer {
+  position: relative;
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-2xl);
+  box-shadow: var(--e2);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  transition: none;
+}
+.app:has(.horizon) .welcome .composer {
+  background: rgb(var(--veil) / 84%) !important;
+  border: 1px solid var(--edge) !important;
+  border-radius: var(--r-2xl) !important;
+  box-shadow: var(--e2) !important;
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+}
+/* Compositor-only focus halo via ::after opacity (zero box-shadow repaint on focus) */
+.composer::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--scene-glow) 48%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--scene-glow) 11%, transparent);
+  transition: opacity var(--t2) var(--ease);
+}
+.composer.focused,
+.app:has(.horizon) .welcome .composer.focused {
+  border-color: var(--edge) !important;
+  box-shadow: var(--e2) !important;
+}
+.composer.focused::after {
+  opacity: 1;
+}
+.composer textarea {
+  font-family: var(--copy);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.55;
+  scroll-padding-top: 6px;
+}
+.composer textarea::placeholder {
+  color: var(--sub);
+}
+.controls button {
+  font-weight: 500;
+  color: var(--muted);
+  border-radius: var(--r-md);
+}
+.controls button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.controls button.mode,
+.controls button.mode.code,
+.controls button.mode.plan,
+.controls button.mode.chat {
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--r-md);
+  font-weight: 500;
+}
+.controls button.mode:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.controls button.mode svg {
+  color: var(--accent);
+}
+.controls .chooseModel {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* Solid disc Send button */
+.controls .send,
+.controls .send:not(:disabled):hover {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--button);
+  color: var(--button-ink);
+  box-shadow: none;
+  filter: none;
+  transition: transform var(--t1) var(--ease), opacity var(--t1) var(--ease);
+}
+.controls .send:not(:disabled):hover {
+  transform: scale(1.05);
+}
+.controls .send:not(:disabled):active {
+  transform: scale(0.95);
+}
+.controls .send:disabled {
+  background: var(--active);
+  color: var(--sub);
+  opacity: 1;
+  filter: none;
+  box-shadow: none;
+}
+.controls .send[aria-label="Stop"] {
+  background: var(--active);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--edge);
+}
+
+/* ---------- Flattened Welcome Deck (content, not boxes) ---------- */
+.welcome .deck {
+  margin-top: 18px;
+  gap: 16px;
+}
+.app:has(.horizon) .welcome .deck {
+  background: rgb(var(--veil) / 82%);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  padding: 12px 14px;
+  box-shadow: var(--e1);
+}
+.deck .panel,
+.app:has(.horizon) .welcome .deck .panel {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 6px 4px;
+}
+.deck .panel header > span {
+  font-family: var(--copy);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--sub);
+}
+.deck .panel .task,
+.deck .panel .model {
+  border-radius: var(--r-md);
+}
+.deck .panel .task:hover,
+.deck .panel .model:hover {
+  background: var(--hover);
+}
+.deck .model.on {
+  background: var(--active);
+  box-shadow: none;
+}
+.deck .moreModels {
+  border: 0;
+  background: var(--nav);
+  border-radius: var(--r-md);
+  font-weight: 500;
+}
+.deck .moreModels:hover {
+  background: var(--hover);
+}
+.deck .tiles,
+.app:has(.horizon) .welcome .tiles {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.deck .tiles button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-md);
+  color: var(--muted);
+  font-weight: 500;
+  transition: transform var(--t2) var(--ease), color var(--t1) var(--ease);
+}
+.deck .tiles button svg,
+.deck .tiles button:nth-child(n) svg {
+  color: var(--muted);
+  transition: color var(--t1) var(--ease);
+}
+.deck .tiles button:hover {
+  background: var(--hover);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+.deck .tiles button:hover svg {
+  color: var(--accent);
+}
+
+/* Quiet tabular readout */
+.readout,
+.app:has(.horizon) .readout {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  font-family: var(--copy);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--sub);
+  opacity: 0.85;
+}
+.readout .mini i {
+  background: var(--accent);
+  box-shadow: none;
+}
+.app:has(.horizon) .welcome .readout {
+  background: rgb(var(--veil) / 68%) !important;
+  border-radius: var(--r-pill);
+  padding: 0 14px;
+  width: fit-content;
+  max-width: min(calc(100% - 36px), 824px);
+}
+
+/* ---------- Conversation readability ---------- */
+.app:has(.horizon) .work.talk {
+  background: rgb(var(--veil) / var(--reading)) !important;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--e1);
+}
+.talk .composer {
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-xl);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.app:has(.horizon) .work.talk .composer {
+  background: rgb(var(--veil) / 92%) !important;
+}
+.talk .composer.focused {
+  box-shadow: none !important;
+}
+.talk .composer textarea {
+  font-size: 14.5px;
+  line-height: 1.52;
+  scroll-padding-top: 6px;
+}
+.talk .controls .send,
+.talk .controls .send:not(:disabled):hover {
+  width: 30px;
+  height: 30px;
+}
+
+.thread .assistant .markdown {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.68;
+  letter-spacing: -0.005em;
+  max-width: 68ch;
+}
+.serif .thread .assistant .markdown {
+  font-size: 16.5px;
+}
+.thread .assistant .byline {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.thread article.user .bubble {
+  background: var(--active);
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--r-lg) var(--r-lg) 6px var(--r-lg);
+  padding: 9px 14px;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.thread .actions {
+  opacity: 0;
+  transition: opacity var(--t1) var(--ease);
+}
+.thread article:hover .actions,
+.thread article:focus-within .actions {
+  opacity: 1;
+}
+.thread .actions time {
+  color: var(--sub);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.thread .code {
+  background: var(--nav);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.thread .code header {
+  border-bottom: 1px solid var(--line);
+  color: var(--sub);
+}
+.thread .code pre {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.turnTools > summary {
+  color: var(--sub);
+}
+.turnTools .failed {
+  color: var(--danger);
+}
+
+/* Status pills & toasts */
+.runPulse,
+.supergoal {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgb(var(--veil) / 86%);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.app .toast {
+  top: auto;
+  bottom: 96px;
+  background: rgb(var(--veil) / 94%);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-md);
+  box-shadow: var(--e2);
+  color: var(--ink);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Dialogs & buttons */
+.dialogBody {
+  background: rgb(var(--veil) / 94%);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-xl);
+  box-shadow: var(--e2);
+}
+.dialogBody > header h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.primary,
+.dialogBody .primary,
+.setup .primary {
+  background: var(--button);
+  color: var(--button-ink);
+  border-radius: var(--r-md);
+  font-weight: 600;
+  box-shadow: none;
+}
+.primary:not(:disabled):hover,
+.dialogBody .primary:not(:disabled):hover,
+.setup .primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--button) 86%, var(--accent));
+  color: var(--button-ink);
+}
+.secondary {
+  border: 1px solid var(--line);
+  background: var(--nav);
+  border-radius: var(--r-md);
+  font-weight: 500;
+}
+.secondary:hover:not(:disabled) {
+  border-color: var(--edge);
+  background: var(--hover);
+}
+.secondary.active,
+.secondary[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: var(--tint);
+  color: var(--ink);
+}

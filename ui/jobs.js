@@ -1,15 +1,19 @@
 import {useEffect,useRef,useState} from 'react';
 import {api} from './components';
+import {keyFor,withBoard,change,merge,readBoard} from './tasks.mjs';
+import {verdict} from './supergoal.mjs';
+import {routeEffort} from './model-picker.mjs';
 import {MAX_QUEUED,enqueueItem,removeQueuedItem,setForcedItem,updatePendingOpts,takeNextTurn,collectUndrained} from './queue-core.mjs';
 // Chat events are scoped to a request, not the visible thread. The SDK's persistent
 // session ID may not exist until the first response; runId exists before launch.
-export function useJobs({setCurrent,putCard,toastMsg,setError,notify,draftId,backend,persist,restoreDraft}){
+export function useJobs({models=[],recordUse,setCurrent,putCard,toastMsg,setError,notify,draftId,backend,persist,restoreDraft}){
  const jobs=useRef(new Map()),view=useRef(null),frame=useRef(0);
  const [,redraw]=useState(0);const refresh=()=>redraw(v=>v+1);
  const active=jobs.current.get(view.current);
  function paint(){if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;refresh();});}
  useEffect(()=>window.desktop.listen(({event,data,runId})=>{
   const j=jobs.current.get(runId);if(!j)return;
+  if(event==='message' && data.role==='assistant')j.syncTasks?.(data);
   switch(event){
    case 'inference':j.inference=data;j.status='Thinking…';break;
    case 'start':j.inference=null;j.session=data.id;j.status='Thinking…';j.snapshot={...j.snapshot,recalled:data.recalled};break;
@@ -59,9 +63,19 @@ export function useJobs({setCurrent,putCard,toastMsg,setError,notify,draftId,bac
    while(true){
     let result=null,runErr=null;
     try{
-     result=await api('run',{...j.opts,runId});
+     const key=keyFor(backend,j.opts.cwd);
+     const job=withBoard(j.opts,key);
+     let lastBody;
+     j.syncTasks=reply=>{
+      if(job===j.opts||j.cancelled||reply?.role!=='assistant'||reply.error||!reply.body||reply.body===lastBody)return;
+      lastBody=reply.body;
+      try {if(readBoard(key).enabled)change(key,b=>({...b,items:merge(b.items,reply.body)}));} catch {toastMsg('Task board could not be saved');}
+     };
+     result=await api('run',{...routeEffort(job,models),runId});
+     if(!result?.error)j.syncTasks(result?.rows?.at(-1));
     }catch(e){runErr=e;}
     if(result){
+     if(!j.opts.compact && !result.error) recordUse(models.find(m=>m.key===j.opts.model)?.family || j.opts.model);
      j.snapshot=result;j.stream='';j.session=result.id||j.session;putCard(result);
      if(result.memoryError)toastMsg('Memory: '+result.memoryError);
      if(view.current===runId){draftId.current=`draft:${backend}:${result.id}`;setCurrent(result);j.snapshot=result;}
@@ -80,7 +94,9 @@ export function useJobs({setCurrent,putCard,toastMsg,setError,notify,draftId,bac
     break;
    }
    if(!j.cancelled&&!error&&notify&&!tag)api('notify');
-   if(view.current!==runId&&!tag&&!error)toastMsg((j.cancelled?'Stopped · ':j.failed?'Failed · ':'Finished · ')+j.snapshot.title.slice(0,50));
+   if(!tag&&!error&&!j.cancelled&&verdict(j.snapshot.rows.at(-1))?.kind==='wait')
+    toastMsg('No wake armed. Open Tasks → Wake once, or use /goal.');
+   else if(view.current!==runId&&!tag&&!error)toastMsg((j.cancelled?'Stopped · ':j.failed?'Failed · ':'Finished · ')+j.snapshot.title.slice(0,50));
   }finally{
    const leftover=collectUndrained(j);
    if(leftover){

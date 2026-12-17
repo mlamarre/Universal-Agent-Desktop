@@ -1,7 +1,8 @@
 import { _electron } from "playwright-core";
 import { fixture } from "./fixture.mjs";
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { pathToFileURL } from 'node:url';
 import { join } from "node:path";
 const f = await fixture();
 let app, page;
@@ -13,7 +14,7 @@ try {
   app = await _electron.launch({
     args: [
       ...(process.env.SMOKE_NO_SANDBOX ? ["--no-sandbox"] : []),
-      "--disable-gpu",
+      ...(process.env.UAD_SCENES ? [] : ['--disable-gpu']),
       "--disable-dev-shm-usage",
       "--user-data-dir=" + join(f.home, "browser"),
       ...(!binary ? ["."] : []),
@@ -33,8 +34,41 @@ try {
     await page.waitForTimeout(360);
     await page.screenshot({ path: join(shots, name + ".png") });
   };
-  await page.locator(".intro .whisper").waitFor();
+  await page.locator(".intro.plate .label").waitFor();
+  await page.keyboard.press("Shift");
+  await page.locator(".strike").waitFor({ state: "detached" });
   await shot("first-start");
+  if (process.env.UAD_SCENES) {
+    for (const scene of ['summit', 'tide']) {
+      await page.keyboard.press('Control+,');
+      await click('Appearance');
+      await page.locator(`.scenes .${scene}`).click();
+      await page.keyboard.press('Escape');
+      await page.locator(`[data-scene=${scene}] .welcome`).waitFor();
+      await page.bringToFront();
+      await page.waitForFunction(name=>Number(document.querySelector(`canvas[data-landscape=${name}]`)?.dataset.frames)>4,scene);
+      assert.equal(await page.locator('.light,.glints').count(),0);
+      await shot(scene);
+      await click('Pause scenery');
+      const canvas=page.locator('.horizon canvas');
+      await page.locator('.horizon canvas[data-status=paused]').waitFor();
+      const frames=await canvas.getAttribute('data-frames');
+      await page.waitForTimeout(300);
+      assert.equal(await canvas.getAttribute('data-frames'),frames);
+      await click('Resume scenery');
+      await click('View landscape');
+      await page.locator('.vista[open]').waitFor();
+      await shot(scene+'-cinema');
+      await page.keyboard.press('Escape');
+      await page.locator('.vista').waitFor({state:'detached'});
+      await click('Sessions, models & tools');
+      await page.locator('.deck').waitFor();
+      await click('Hide shortcuts');
+    }
+    for (const enabled of [true,false]) {
+      assert.equal(await page.evaluate(enabled => window.desktop.call('backgroundMode',{enabled}), enabled), enabled);
+    }
+  }
   await page.keyboard.press("Control+,");
   await page.locator("input[type=number]").first().fill(String(f.port));
   await click("Discover");
@@ -174,9 +208,57 @@ try {
   assert.equal(f.requests.at(-1).messages.at(-1).content.filter(b => b.type === 'image_url').length,8);
   await page.locator('.pictures img').first().dblclick();
   await page.locator('.imageViewer[open]').waitFor();
-  await page.keyboard.press('Escape');
+  const closeImage = page.getByRole('button',{name:'Close image'});
+  assert.ok((await closeImage.boundingBox()).y >= 44);
+  await page.locator('.galNav.next').click();
+  assert.match(await page.locator('.galleryCount').innerText(), /2\s*\/\s*8/);
+  await page.locator('.galleryBar [title="Zoom 2×"]').click();
+  await page.locator('.galleryStage img.zoomed').waitFor();
+  await shot('gallery');
+  await closeImage.click();
   await page.locator('.imageViewer').waitFor({state:'detached'});
   assert.deepEqual(errors, []);
+  const study = join(f.home,'étude #1 100%.html');
+  await writeFile(study,'<title>Viewer study</title><h1>Local document</h1>');
+  await submit('local viewer test '+pathToFileURL(study).href);
+  const link = page.getByRole('link',{name:'Open study'});
+  assert.equal(await link.getAttribute('title'),pathToFileURL(study).href);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.thread article')].some(el=>el.innerText.includes('Open study') && el.innerText.includes('Took')));
+  // Exercise a transcript layout shift between mouse down and mouse up.
+  await link.evaluate(a=>a.addEventListener('pointerdown',()=>{
+    a.style.transform='translateY(-30px)';
+    setTimeout(()=>a.style.transform='',250);
+  },{once:true}));
+  await link.click();
+  await page.locator('.browserSlot').waitFor({timeout:3500});
+  await page.locator('.browserSlot p').waitFor({state:'detached',timeout:3500});
+  const bounds = () => app.evaluate(({BrowserWindow})=>{
+    const win=BrowserWindow.getAllWindows().find(w=>w.contentView.children.length);
+    const child=win.contentView.children.at(-1);
+    return {...child.getBounds(),area:win.getContentBounds(),visible:child.getVisible(),heightRatio:child.getBounds().height/win.getContentBounds().height,title:child.webContents.getTitle()};
+  });
+  await click('Full screen');
+  await page.locator('body > .browserPane.full').waitFor();
+  await shot('browser-expanded');
+  const big=await bounds();
+  assert.equal(big.title,'Viewer study');
+  assert.ok(big.visible);
+  console.log('Native web view:',big);
+  assert.equal(big.x,0);
+  assert.equal(big.width,big.area.width);
+  assert.equal(big.y+big.height,big.area.height);
+  assert.ok(big.y<=50,JSON.stringify(big));
+  await app.evaluate(({BrowserWindow})=>{
+    const child=BrowserWindow.getAllWindows().find(w=>w.contentView.children.length).contentView.children.at(-1);
+    child.webContents.focus();
+    child.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+  });
+  await page.locator('.dock .browserPane').waitFor();
+  await click('Close panel');
+  await link.click();
+  await page.locator('.dock .browserPane').waitFor();
+  await click('Close panel');
+  assert.deepEqual(errors,[]);
   console.log("Electron smoke passed:", f.requests.length, "requests, screenshots in", shots);
   if (process.argv.includes("--check-wsl")) {
     const data = await page.evaluate(async () => {

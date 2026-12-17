@@ -39,8 +39,22 @@ await extract(archive, { dir: dest });
 await rm(join(dest, "resources", "default_app.asar"), { force: true });
 await mkdir(app, { recursive: true });
 await cp('LICENSE', join(app, 'LICENSE'));
+for (const f of ['update-when-closed.ps1', 'install-unpacked.ps1']) await cp(join('scripts', f), join(app, 'updater', f));
 // Explicit allowlist: never recursively package a working tree or copy user state.
 for (const folder of ["build", "desktop", "assets"]) await cp(folder, join(app, folder), { recursive: true });
+await mkdir(join(app, "lab"), { recursive: true });
+for (const f of ["scoring.mjs", "fixtures.mjs", "verifiers.mjs", "report.mjs", "runner.mjs", "manage.mjs"])
+  await cp(join("lab", f), join(app, "lab", f));
+// The backend imports these at runtime, outside the bundled frontend. Windows
+// packages also run the engine in WSL, where PDF.js needs the Linux canvas ABI.
+for (const asset of [
+  'playwright-core', '@napi-rs/canvas', '@napi-rs/canvas-linux-x64-gnu',
+  'pdfjs-dist/package.json', 'pdfjs-dist/LICENSE', 'pdfjs-dist/legacy/build/pdf.mjs',
+  'pdfjs-dist/legacy/build/pdf.worker.mjs',
+]) {
+  const dir = join('node_modules', asset);
+  await cp(dir, join(app, dir), { recursive: true });
+}
 // Terminal: node-pty ships N-API prebuilds; copy only the target platform's binaries.
 {
   const pty = "node_modules/node-pty";

@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.2.31
+
+- Replaced the 5 flat 2D extra background shaders (Aurora, Nebula, Rain, Ember, Canopy) with 5 high-resolution 3D relief WebGL2 vistas baked with 2×2 supersampled raymarching and animated live with depth parallax, water/rain reflections, drifting mist, aurora, magma flow, and GPU particles: **Fjord**, **Orbit**, **Shrine**, **Caldera**, and **Karst** (with automatic migration from old scene names and real `.webp` preview plates in Settings).
+- Styled default user messages as crisp square CLI-style prompt bars matching the "Stopped" and "The last turn didn't finish" bars (monochrome 1px left ink rule, subtle rectangular fill, `>` prompt, zero colored accent bar).
+- Removed the colored focus highlight/glow on the chat composer bar and restored the neutral ink send key; default corner roundness is now Sharp.
+- Fixed tool-call checkmarks sitting mid-row (CSS `flex: 1` override from `.tool summary span`) and flipping upside down when expanded; moved the rotating disclosure chevron to the left so the status checkmark/icon stays flush at the far right end of every tool row.
+
+## 0.2.30
+
+- Instant loading for large chats: the engine caches parsed session snapshots by file mtime/size and slices initial opens to the latest 80 entries (aligned to user turns), while the sidebar prefetches sessions on hover and caches recently opened chats in memory. Older entries load seamlessly on demand or when searching.
+- Replaced the sharp Source Serif 4 chat font with Inter (normal weight, non-italic user messages) for cleaner, softer readability.
+- Expanded Appearance and Workspace customisability in Settings (accent colors, 3×3 background scene selector, animation speed, background blur, transcript opacity, font/size/density/width/corner/message-style controls, reset to defaults, and default mode/effort/send-shortcut/auto-scroll options) and polished the live run and inline tool-use bars.
+
+## 0.2.29
+
+- Removed the Fulgurite branching visuals across the interface: the home specimen and branch inspector tray, sidebar/header/search silhouette glyphs, tool-row twigs, and the conversation margin trace. Running and recently finished sessions in the sidebar now show a minimal status dot instead.
+
+## 0.2.27
+
+- One house instead of four skins. Fulgurite is now the whole interface on every ground: Sand, Tide, Summit and Erg change what lies behind the room and nothing else. The old rounded glass panels, pills, chat bubbles, vendor colours and the "What do you see?" headline are gone.
+- Square, hairline chrome throughout: sidebar, top bar, composer (a square send key), dialogs, inspector, toasts, switches and the context gauge. Icons are drawn thin. Floating sheets cast their shadow to the right, away from the one light.
+- Two typefaces only: Source Serif 4 with optical sizes for language, JetBrains Mono for facts. The Typography, Light palette and Serif replies settings are removed.
+- The glass is everywhere, quietly: every tool row carries the twig its calls grew, the session's silhouette sits beside its title and in search results, and the margin trace grows in every ground.
+- Every conversation opens on its folio (accession number, title, facts, place, date). In wide windows, the transcript keeps time codes in the left margin while the glass grows in the right; message tools appear when you reach for them.
+- The home shows the room's placard (project, how many sessions, since when). Over a landscape, the museum label rests in a pool of shade.
+- The ground is sand lit from the left, developed once as a still tile. Spinners and pulses are replaced by steady heat.
+- New app icon and in-app mark: a cross-section of the tube. Window controls and the window's first paint match the ground.
+- The first-opening strike plays once more for this release; any key skips it.
+- Fixed: the search palette marked every command as selected.
+
+## 0.2.26
+
+- Select a branch or choose Inspect to see a cross-section, review its activity and failures, and reopen the session. Use the arrow keys to browse and Escape to return.
+
+- New default scene, Fulgurite: every session leaves the glass its work formed. The home screen shows the latest one with its museum label; the sidebar shows each session's silhouette; a trace grows in the margin of a conversation as tools run.
+- Two typefaces (Source Serif 4 for language, JetBrains Mono for facts) and one accent colour that only marks heat: the caret, a running session, glass cooling after a session ends.
+- Nothing animates at rest in the default scene: the optical background no longer runs during conversations.
+- `node scripts/specimen.mjs <session.jsonl> out.png` renders any stored session's specimen as a still.
+
+## 0.2.25
+
+- Added Erg, a desert wallpaper with wind-blown sand, heat shimmer and a depth-rendered 4K landscape.
+- Independent wind and music controls in Erg, muted by default. Volume is remembered; sound fades out on pause, hide or leaving the scenery.
+
+## 0.2.15 – 0.2.24
+
+- Added live WebGL2 scenery (`Tide` and `Summit`), motion/cinema controls, adjustable transcript opacity, and automatic pausing during local GPU jobs.
+- Added prefix-stable context folding, cache-gap diagnostics, fixed Antigravity usage accounting, CLI conversation rotation with compact handoffs, bounded economy history replay, and slimmer Claude Code economy tool schemas.
+- Added Quality Lab: deterministic dev/holdout fixture suite, sequential AB/BA runner with crash-safe resume, and inspectable run cards in Settings (`lab/`), plus bounded `verify_artifact` checks for HTML, PDF, and data.
+- Added recency/frequency ranking in the model picker, per-turn CLI effort routing, tool-call loop and truncation guards, project-job wake handling for sleeping goals, and a one-click Update flow for installing staged Windows builds after close.
+- Stabilized chat links, added a detachable expanded browser panel and gallery controls, and warned when `WAIT` is emitted outside a goal scheduler.
+
 ## 0.2.14
 
 - Context meter for Claude Code / Antigravity now reports the last request size instead of the turn-summed cache reads (fixes readings like 1.8M / 200k).

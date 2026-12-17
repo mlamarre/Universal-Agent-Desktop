@@ -1,5 +1,6 @@
 const {
   app,
+  Tray,
   BrowserWindow,
   ipcMain,
   dialog,
@@ -42,6 +43,26 @@ function shutdown() {
   for (const call of pending.values()) call.reject(Error("Engine disconnected"));
   pending.clear();
 }
+const jsonLine = (value) =>
+  JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029") + "\n";
+function onJsonLines(stream, onLine) {
+  let buf = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, i).replace(/\r$/, "");
+      buf = buf.slice(i + 1);
+      if (line) onLine(line);
+    }
+  });
+  stream.on("end", () => {
+    const line = buf.replace(/\r$/, "");
+    buf = "";
+    if (line) onLine(line);
+  });
+}
 function launch(backend) {
   shutdown();
   engineKind = backend;
@@ -68,8 +89,7 @@ function launch(backend) {
   child.stderr.setEncoding("utf8").on("data", (s) => {
     diagnostic = (diagnostic + s).slice(-1600);
   });
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  lines.on("line", (line) => {
+  onJsonLines(child.stdout, (line) => {
     if (worker !== child) return;
     let msg;
     try {
@@ -77,7 +97,7 @@ function launch(backend) {
     } catch {
       return;
     }
-    if(msg.host){const reply=(data,error)=>{if(worker===child)child.stdin.write(JSON.stringify({hostReply:true,id:msg.id,data,error})+'\n');};host.tool(msg).then(r=>reply(r),e=>reply(null,e.message));return;}
+    if(msg.host){const reply=(data,error)=>{if(worker===child)child.stdin.write(jsonLine({hostReply:true,id:msg.id,data,error}));};host.tool(msg).then(r=>reply(r),e=>reply(null,e.message));return;}
     if (msg.event) {
       emit(msg.event, msg.data,msg.runId);
       return;
@@ -110,18 +130,43 @@ function request(method, params) {
   const id = ++seq;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, method });
-    worker.stdin.write(JSON.stringify({ method, params, id }) + "\n");
+    worker.stdin.write(jsonLine({ method, params, id }));
   });
 }
 const running = () => [...pending.values()].some((p) => p.method === "run" || p.method === "signIn");
+let tray, quitting = false, updating = false;
+// A newer unpacked build staged as Documents\UAD-<version>\UAD (Windows only).
+function stagedUpdate() {
+  if (process.platform !== "win32") return null;
+  const docs = app.getPath("documents"), cur = app.getVersion().split(".").map(Number);
+  const gt = (a, b) => { for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); return false; };
+  let best = null;
+  for (const name of (fs.existsSync(docs) ? fs.readdirSync(docs) : []).filter((n) => /^UAD-\d+\.\d+\.\d+$/.test(n))) {
+    const dir = path.join(docs, name, "UAD");
+    try {
+      const version = JSON.parse(fs.readFileSync(path.join(dir, "resources", "app", "package.json"), "utf8")).version;
+      const v = version.split(".").map(Number);
+      if (gt(v, best ? best.v : cur)) best = { version, path: dir, v };
+    } catch {}
+  }
+  return best && { version: best.version, path: best.path };
+}
+app.on('before-quit', () => { quitting = true; });
+function restoreWindow() {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 const engineMethods = [
+  'watchReady',
   "list",
   "search",
   "load",
+  "shape",
   "rename",
   "fork",
   "folder",
-  'models','memory','usage','worktrees','worktreeAction','guard',
+  'models','memory','usage','worktrees','worktreeAction','labRuns','labAction','guard',
   'discover','localPower','hibernate',
   "changes",
   "apiKey",
@@ -141,6 +186,54 @@ ipcMain.handle("pi:call", async (e, method, params = {}) => {
   if(Object.hasOwn(host.calls,method))return host.calls[method](params);
   if (engineMethods.includes(method)) return request(method, params);
   switch (method) {
+    case "stagedUpdate":
+      return stagedUpdate();
+    case "updateNow": {
+      const staged = stagedUpdate();
+      if (!staged) throw Error("No newer build is staged");
+      const script = path.join(__dirname, "..", "updater", "update-when-closed.ps1");
+      if (!fs.existsSync(script)) throw Error("Updater script missing from this install");
+      if (updating) throw Error('Update already starting');
+      updating = true;
+      try {
+      const choice = await dialog.showMessageBox(win, {
+        message: `Install ${staged.version} and restart?`,
+        detail: running() ? 'This stops active tasks. Saved sessions are kept.' : 'Saved sessions are kept.',
+        buttons: ['Cancel', 'Install and restart'], cancelId: 0, defaultId: 0,
+      });
+      if (!choice.response) { updating = false; return null; }
+      // Copy the script out of the install folder: it gets replaced during the update.
+      const tmp = path.join(os.tmpdir(), "uad-updater");
+      fs.mkdirSync(tmp, { recursive: true });
+      for (const f of ["update-when-closed.ps1", "install-unpacked.ps1"]) fs.copyFileSync(path.join(path.dirname(script), f), path.join(tmp, f));
+      const ready = path.join(tmp,require('node:crypto').randomUUID()+'.ready');
+      // Start-Process gives the waiter its own lifetime outside Electron's console.
+      const child = spawn('powershell.exe', ['-NoProfile', '-Command',
+        `$ErrorActionPreference='Stop'; Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $env:UAD_SCRIPT + '" -Source "' + $env:UAD_SOURCE + '" -TimeoutHours 1 -ReadyFile "' + $env:UAD_READY + '"')`],
+        { cwd: tmp, stdio: 'ignore', windowsHide: true, env: { ...process.env,
+          UAD_SCRIPT:path.join(tmp,'update-when-closed.ps1'), UAD_SOURCE:staged.path, UAD_READY:ready } });
+      await new Promise((resolve,reject) => {
+        const deadline = Date.now()+15000;
+        const timer = setInterval(() => {
+          if (fs.existsSync(ready)) {
+            clearInterval(timer); fs.unlink(ready,()=>{}); resolve();
+          } else if (Date.now()>deadline) {
+            clearInterval(timer); child.kill(); reject(Error('Updater did not start: '+tmp));
+          }
+        },150);
+        child.once('error', e => { clearTimeout(timer); reject(e); });
+        child.once('exit', code => { if (code !== 0) { clearInterval(timer); reject(Error(`Updater exited (${code}): ${tmp}`)); } });
+      });
+      child.unref();
+      closing = quitting = true;
+      setTimeout(() => app.quit(), 300);
+      return staged;
+      } catch (error) {
+        updating = false;
+        dialog.showErrorBox('Update could not start', error.message);
+        throw error;
+      }
+    }
     case "system":
       return { windows: win32, version: app.getVersion(), dark: nativeTheme.shouldUseDarkColors };
     case "connect": {
@@ -229,6 +322,22 @@ ipcMain.handle("pi:call", async (e, method, params = {}) => {
     }
     case "openPath":
       return openLocal(params);
+    case 'backgroundMode': {
+      if (params.enabled && !tray) {
+        const icon = new Tray(path.join(root, 'build', 'pi.png'));
+        icon.setToolTip('Universal Agent Desktop');
+        icon.on('click', restoreWindow);
+        icon.setContextMenu(Menu.buildFromTemplate([
+          { label: 'Open Universal Agent Desktop', click: restoreWindow },
+          { label: 'Quit', click: () => app.quit() },
+        ]));
+        tray = icon;
+      } else if (!params.enabled && tray) {
+        tray.destroy();
+        tray = null;
+      }
+      return !!tray;
+    }
     case "keepAwake":
       // Supergoals run overnight: keep the system from sleeping, but only disable renderer throttling while actively running.
       if (params.on && awake === null) awake = powerSaveBlocker.start("prevent-app-suspension");
@@ -249,9 +358,9 @@ ipcMain.handle("pi:call", async (e, method, params = {}) => {
     case "theme":
       if (process.platform !== "darwin")
         win.setTitleBarOverlay({
-          height: 42,
+          height: 50,
           color: '#00000000',
-          symbolColor: params.dark ? "#dedfda" : "#474740",
+          symbolColor: params.dark ? "#bdb5a8" : "#3b352d",
         });
       return;
     default:
@@ -359,11 +468,11 @@ function createWindow() {
     icon: path.join(root, "build", "pi.png"),
     show: false,
     autoHideMenuBar: true,
-    backgroundColor:'#121626',
+    backgroundColor:'#100f0d',
     titleBarStyle: "hidden",
     ...(process.platform === "darwin"
       ? {}
-      : {titleBarOverlay:{height:42,color:'#00000000',symbolColor:'#adb6ce'}}),
+      : {titleBarOverlay:{height:50,color:'#00000000',symbolColor:'#bdb5a8'}}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -380,6 +489,11 @@ function createWindow() {
   win.on("blur", syncThrottling);
   win.once("ready-to-show", () => win.show());
   win.on("close", (e) => {
+    if (tray && !quitting) {
+      e.preventDefault();
+      win.hide();
+      return;
+    }
     if (!closing && running()) {
       e.preventDefault();
       dialog
@@ -392,7 +506,7 @@ function createWindow() {
           if (response) {
             closing = true;
             win.close();
-          }
+          } else quitting = false;
         });
     }
   });

@@ -9,7 +9,7 @@ await build({
   outdir: "build",
   bundle: true,
   jsx: "automatic",
-  loader: { ".woff2": "file" },
+  loader: { ".woff2": "file", ".webp": "file" },
   minify: true,
   target: "chrome140",
   legalComments: "eof",
@@ -26,5 +26,5 @@ const sizes = await Promise.all(
   [16, 24, 32, 48, 64, 128, 256].map((size) => sharp(svg).resize(size).png().toBuffer()),
 );
 await writeFile("build/pi.ico", await ico(sizes));
-for (const name of ["inter", "jetbrains-mono", "source-serif-4", "manrope", "newsreader"])
+for (const name of ["jetbrains-mono", "source-serif-4"])
   await copyFile(`node_modules/@fontsource-variable/${name}/LICENSE`, `build/${name}-LICENSE.txt`);

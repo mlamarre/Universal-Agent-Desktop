@@ -1,3 +1,4 @@
+import Tasks from './Tasks.jsx';
 import { artifacts } from './session-view.mjs';
 import { useState, useEffect, useMemo } from "react";
 import {
@@ -32,6 +33,8 @@ import {
 import { api, openLocal, Dialog, Toggle, IconButton, pretty, baseName, agentNames, Diff, number, relative, pictureURL } from "./components";
 import {Usage,vendorOf} from './workspace';
 import {WorktreeList} from './optics';
+import {QualityLabPanel} from './quality-lab';
+import { SCENERY_ORDER } from './horizon/Landscape';
 
 function AutoMemory({cwd,enabled,busy,recalled}){
   const [items,setItems]=useState(null),[query,setQuery]=useState(''),[sure,confirm]=useState(false),[revision,reload]=useState(0);
@@ -103,6 +106,7 @@ export function planItems(rows = []) {
 }
 const TABS = [
   ["Overview", Activity],
+  ["Tasks", ListChecks],
   ["Artifacts", Package],
   ["Changes", GitCompare],
   ["Agents", Users],
@@ -110,7 +114,7 @@ const TABS = [
 ];
 
 export function Inspector({
-  tab,
+  taskContext, tab,
   show,
   project,
   update,
@@ -179,6 +183,7 @@ export function Inspector({
         </IconButton>
       </header>
       <div className="inspectScroll">
+        {tab === 'Tasks' && <Tasks key={JSON.stringify([taskContext.backend,taskContext.cwd,taskContext.id])} {...taskContext} rows={rows} busy={busy} steps={steps}/>}
         {tab === "Overview" && (
           <>
             <div className="sectionLabel">Lead model</div>
@@ -457,6 +462,7 @@ export function Settings({
           ["Models", Cpu],
           ["Workspace", FolderOpen],
           ["Appearance", SlidersHorizontal],
+          ["Quality Lab", ListChecks],
         ].map(([title, Icon]) => (
           <button
             className={title === page ? "active" : ""}
@@ -662,6 +668,45 @@ export function Settings({
               value={prefs.instructions}
               onChange={(e) => change({ instructions: e.target.value })}
             />
+            <div className="sectionLabel">Defaults</div>
+            <div className="stat">
+              <span>Default mode</span>
+              <div className="row" style={{ gap: 4 }}>
+                {[["code", "Code"], ["plan", "Plan"], ["chat", "Chat"]].map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={"secondary " + ((prefs.mode || "code") === m ? "active" : "")}
+                    onClick={() => change({ mode: m })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="stat">
+              <span>Default reasoning effort</span>
+              <div className="row" style={{ gap: 4 }}>
+                {[["auto", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]].map(([lvl, label]) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={"secondary " + ((prefs.level || "auto") === lvl ? "active" : "")}
+                    onClick={() => change({ level: lvl })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="stat">
+              <span>Send with Enter<small>When off, Enter adds a newline and Ctrl+Enter sends.</small></span>
+              <Toggle label="Send with Enter" value={prefs.enterToSend !== false} onChange={(enterToSend) => change({ enterToSend })} />
+            </div>
+            <div className="stat">
+              <span>Auto-scroll while streaming</span>
+              <Toggle label="Auto-scroll while streaming" value={prefs.autoScroll !== false} onChange={(autoScroll) => change({ autoScroll })} />
+            </div>
             <div className="stat">
               <span>Notify when a background response finishes</span>
               <Toggle label="Notifications" value={prefs.notify} onChange={(notify) => change({ notify })} />
@@ -697,8 +742,159 @@ export function Settings({
                 </button>
               ))}
             </div>
-            <div className="sectionLabel">Typography</div><div className="row wrap">{['Manrope','Inter','Space Grotesk','Mono'].map(font=><button key={font} className={'secondary '+(prefs.font===font?'active':'')} style={{fontFamily:font}} onClick={()=>change({font})}>{font==='Mono'?'JetBrains Mono':font}</button>)}</div>
-            <div className="sectionLabel">Light</div><div className="row wrap">{['aurora','opal','ember','quiet'].map(palette=><button key={palette} className={'secondary capitalize '+(prefs.palette===palette?'active':'')} onClick={()=>change({palette})}>{palette}</button>)}</div>
+
+            <div className="sectionLabel">Accent color</div>
+            <div className="accentSwatches" role="radiogroup" aria-label="Accent color">
+              {[
+                ["ember", "Ember", "#ff7b2e"],
+                ["cobalt", "Cobalt", "#4f8cff"],
+                ["emerald", "Emerald", "#2ec48c"],
+                ["violet", "Violet", "#9c72ff"],
+                ["rose", "Rose", "#f06482"],
+                ["gold", "Gold", "#e4b23c"],
+                ["mono", "Monochrome", "#9b9286"],
+              ].map(([id, label, swatch]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={"swatchBtn " + ((prefs.accent || "ember") === id ? "active" : "")}
+                  aria-pressed={(prefs.accent || "ember") === id}
+                  onClick={() => change({ accent: id })}
+                  title={label}
+                >
+                  <i style={{ background: swatch }} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="sectionLabel">Background scene</div>
+            <div className="scenes scenesGrid">
+              {[
+                ['studio', 'Sand'],
+                ['tide', 'Tide'],
+                ['summit', 'Summit'],
+                ['erg', 'Erg'],
+                ['fjord', 'Fjord'],
+                ['orbit', 'Orbit'],
+                ['shrine', 'Shrine'],
+                ['caldera', 'Caldera'],
+                ['karst', 'Karst'],
+              ].map(([scene, name]) => (
+                <button key={scene} className={scene} aria-pressed={(prefs.scene || 'studio') === scene}
+                  onClick={() => change({scene})}><span>{name}</span></button>
+              ))}
+            </div>
+            {SCENERY_ORDER.includes(prefs.scene) ? <>
+              <div className="sectionLabel">Live rendering</div>
+              <div className="row wrap">{[['eco','Eco · 30 fps'],['auto','Fluid · 60 fps'],['high','Cinema · 60 fps']].map(([quality,label]) => (
+                <button key={quality} aria-pressed={(prefs.quality || 'auto')===quality}
+                  className={'secondary '+((prefs.quality || 'auto')===quality?'active':'')}
+                  onClick={()=>change({quality})}>{label}</button>
+              ))}</div>
+              <p className="sceneHelp">Fluid frame pacing across welcome, conversations, and unfocused windows. Resolution adapts automatically; local GPU jobs and minimized windows pause rendering.</p>
+              <div className="sectionLabel">Animation speed · {Number(prefs.animSpeed ?? 1).toFixed(2).replace(/\.00$/, '')}×</div>
+              <input type="range" aria-label="Animation speed" min="0.25" max="2" step="0.25" value={prefs.animSpeed ?? 1}
+                onChange={e=>change({animSpeed:Number(e.target.value)})}/>
+              <div className="sectionLabel">Transcript opacity · {prefs.chatOpacity ?? 86}%</div>
+              <input type="range" aria-label="Transcript opacity" min="50" max="100" value={prefs.chatOpacity ?? 86}
+                onChange={e=>change({chatOpacity:Number(e.target.value)})}/>
+              <div className="sectionLabel">Background blur · {prefs.bgBlur ?? 0}px</div>
+              <input type="range" aria-label="Background blur" min="0" max="20" step="2" value={prefs.bgBlur ?? 0}
+                onChange={e=>change({bgBlur:Number(e.target.value)})}/>
+            </> : null}
+
+            <div className="sectionLabel">Chat typography</div>
+            <div className="row wrap">
+              {[
+                ["Inter", "Inter"],
+                ["Manrope", "Manrope"],
+                ["Space Grotesk", "Space Grotesk"],
+                ["Source Serif 4", "Source Serif"],
+                ["Newsreader", "Newsreader"],
+                ["Mono", "JetBrains Mono"],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={"secondary " + ((prefs.font || "Inter") === id ? "active" : "")}
+                  onClick={() => change({ font: id })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="sectionLabel">Chat text size · {prefs.fontSize ?? 15}px</div>
+            <input
+              aria-label="Chat text size"
+              type="range"
+              min="13"
+              max="18"
+              step="0.5"
+              value={prefs.fontSize ?? 15}
+              onChange={(e) => change({ fontSize: Number(e.target.value) })}
+            />
+            <div className="sectionLabel">Reading density</div>
+            <div className="row">
+              {[["compact", "Compact"], ["balanced", "Balanced"], ["relaxed", "Relaxed"]].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={"secondary " + ((prefs.density || "balanced") === id ? "active" : "")}
+                  onClick={() => change({ density: id })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="sectionLabel">Chat layout &amp; surface</div>
+            <div className="stat">
+              <span>Message style</span>
+              <div className="row" style={{ gap: 4 }}>
+                {[["editorial", "CLI"], ["cards", "Cards"], ["minimal", "Minimal"]].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={"secondary " + ((prefs.msgStyle || "editorial") === id ? "active" : "")}
+                    onClick={() => change({ msgStyle: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="stat">
+              <span>Conversation width</span>
+              <div className="row" style={{ gap: 4 }}>
+                {[["narrow", "Narrow"], ["standard", "Standard"], ["wide", "Wide"], ["full", "Full"]].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={"secondary " + ((prefs.wideChat ? "full" : (prefs.chatWidth || "standard")) === id ? "active" : "")}
+                    onClick={() => change({ chatWidth: id, wideChat: id === "full" })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="stat">
+              <span>Corner roundness</span>
+              <div className="row" style={{ gap: 4 }}>
+                {[["sharp", "Sharp"], ["subtle", "Subtle"], ["rounded", "Rounded"]].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={"secondary " + ((prefs.radius || "subtle") === id ? "active" : "")}
+                    onClick={() => change({ radius: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="sectionLabel">Interface scale · {Math.round(prefs.zoom * 100)}%</div>
             <input
               aria-label="Interface scale"
@@ -709,20 +905,68 @@ export function Settings({
               value={prefs.zoom}
               onChange={(e) => change({ zoom: Number(e.target.value) })}
             />
+
+            <div className="sectionLabel">Chat &amp; window toggles</div>
             <div className="stat">
-              <span>Use serif type for replies</span>
-              <Toggle label="Serif replies" value={prefs.serif} onChange={(serif) => change({ serif })} />
+              <span>Color-coded tools &amp; vendor accents<small>Adds subtle color cues to tool bars and model badges.</small></span>
+              <Toggle label="Color-coded tools and vendor accents" value={prefs.colorAccents !== false} onChange={(colorAccents) => change({ colorAccents })} />
+            </div>
+            <div className="stat">
+              <span>Compact tool summaries<small>Group finished tool calls into a single collapsible bar per turn.</small></span>
+              <Toggle label="Compact tool summaries" value={prefs.compactTools !== false} onChange={(compactTools) => change({ compactTools })} />
+            </div>
+            <div className="stat">
+              <span>Show timestamps &amp; token counts</span>
+              <Toggle label="Show timestamps and token counts" value={prefs.showMeta !== false} onChange={(showMeta) => change({ showMeta })} />
+            </div>
+            <div className="stat">
+              <span>Close to tray<small>Use Quit in the tray menu to exit or install updates.</small></span>
+              <Toggle label="Close to tray" value={!!prefs.backgroundMode} onChange={backgroundMode => change({backgroundMode})} />
             </div>
             <div className="stat">
               <span>Reduce motion</span>
               <Toggle label="Reduce motion" value={prefs.reduce} onChange={(reduce) => change({ reduce })} />
             </div>
             <div className="stat">
-              <span>Keep the background animating when the window is not focused<small>Full frame rate even behind other windows. Uses more GPU and battery.</small></span>
-              <Toggle label="Keep animating in the background" value={prefs.live === true} onChange={(live) => change({ live })} />
+              <span>Keep the background animating when unfocused<small>Smooth frame rate even behind other windows with no focus flicker. Minimized windows still pause.</small></span>
+              <Toggle label="Keep animating in the background" value={prefs.live !== false} onChange={(live) => change({ live })} />
+            </div>
+
+            <div className="row" style={{ marginTop: 18, justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() =>
+                  change({
+                    theme: "dark",
+                    accent: "ember",
+                    scene: "studio",
+                    quality: "auto",
+                    animSpeed: 1,
+                    chatOpacity: 86,
+                    bgBlur: 0,
+                    font: "Inter",
+                    fontSize: 15,
+                    density: "balanced",
+                    msgStyle: "editorial",
+                    chatWidth: "standard",
+                    wideChat: false,
+                    radius: "sharp",
+                    zoom: 1,
+                    colorAccents: true,
+                    compactTools: true,
+                    showMeta: true,
+                    reduce: false,
+                    live: true,
+                  })
+                }
+              >
+                Reset appearance to defaults
+              </button>
             </div>
           </>
         )}
+        {page === "Quality Lab" && <QualityLabPanel />}
         {error && (
           <p className="warning" role="alert">
             {error}

@@ -1,0 +1,1561 @@
+/* Fulgurite — the room around the glass. Every surface in every scene.
+   The backgrounds (sand, tide, summit, erg) change the ground and nothing else.
+   Rules: one light from the left (shadows fall right), hairlines instead of boxes, square
+   corners, Serif for language, Mono for facts, orange only for heat, nothing loops. */
+
+/* ── Tokens: the old names all resolve to the same small palette ─────────────────── */
+:root {
+  --sheet-2: #f7f4ee;
+  --wash-strong: #2b241c12;
+  --cast: 14px 20px 44px -18px #2b241c59, 2px 3px 8px -4px #2b241c33;
+  --vitreous: #3d5a4b;
+  --oxide: #8b4e35;
+  --veil: 233 228 218;
+  --tick: #2b241c2e;
+  --canvas: var(--ground);
+  --paper: var(--sheet);
+  --nav: var(--rail);
+  --muted: var(--quiet);
+  --sub: var(--faint);
+  --line: var(--rule);
+  --edge: var(--rule-strong);
+  --hover: var(--wash);
+  --active: var(--wash-strong);
+  --accent: var(--ink);
+  --accent2: var(--ink);
+  --accent3: var(--ink);
+  --tint: var(--wash);
+  --ridge: var(--quiet);
+  --green: var(--quiet);
+  --button: var(--ink);
+  --glass: var(--sheet);
+  --glass-hi: transparent;
+  --glass-rim: var(--rule);
+  --glass-dark-rim: var(--rule);
+  --rim: var(--rule);
+  --shadow: none;
+  --lamp: var(--ink);
+  --guide: var(--rule-strong);
+  --sp-read: var(--quiet);
+  --sp-edit: var(--quiet);
+  --sp-shell: var(--quiet);
+  --sp-web: var(--quiet);
+  --sp-agent: var(--quiet);
+  --sp-error: var(--ink);
+  --v-claude: var(--quiet);
+  --v-gemini: var(--quiet);
+  --v-gpt: var(--quiet);
+  --v-local: var(--quiet);
+  --mono: var(--type);
+  --ui: var(--type);
+  --copy: var(--type);
+  font-family: var(--type);
+  letter-spacing: 0;
+  accent-color: var(--ink);
+  color: var(--ink);
+  background: var(--ground);
+}
+:root[data-theme="dark"] {
+  --sheet-2: #1c1916;
+  --wash-strong: #fff6e614;
+  --cast: 18px 26px 56px -20px #000000d9, 3px 4px 12px -5px #000000a6;
+  --vitreous: #9db3a5;
+  --oxide: #c39276;
+  --veil: 16 15 13;
+  --tick: #efe6d62b;
+}
+:root .app,
+:root .app.serif {
+  --accent: var(--ink);
+  --muted: var(--quiet);
+  --sub: var(--faint);
+  --line: var(--rule);
+  --edge: var(--rule-strong);
+  --copy: var(--type);
+  --ui: var(--type);
+  --mono: var(--type);
+  font-family: var(--type);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  font-feature-settings: "calt" 0;
+}
+::selection {
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+  color: inherit;
+}
+:focus-visible {
+  outline: 1px solid var(--ink) !important;
+  outline-offset: 2px;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+
+/* ── Material resets: nothing rounded, no glass, no glow ─────────────────────────── */
+:root .app *,
+:root .app *::before,
+:root .app *::after {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root .app :is(button, .chip, .field, input, select, textarea, kbd, .secondary, .primary) {
+  border-radius: 2px !important;
+}
+/* Light is round. */
+:root .app :is(.specimen .ember, .section-hit i, .strike .heat) {
+  border-radius: 50% !important;
+}
+:root .app .section-hit i {
+  box-shadow: 0 0 0 1px #211d16ad, inset 0 0 0 1px #211d16ad !important;
+}
+/* Engraved icons: thin, square-cut strokes. */
+:root .app svg.lucide {
+  stroke-width: 1.3;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+/* Model and vendor colour dots: identity is the name, not a colour. */
+:root .app :is(.vdot, .spark, .orb) {
+  display: none !important;
+}
+
+/* ── Heat: the only thing allowed to glow, and it never pulses ───────────────────── */
+:root .app .pulse,
+:root .app .busy::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 50% !important;
+  background: var(--ember);
+  box-shadow: 0 0 6px var(--ember) !important;
+  animation: none !important;
+  transform: none;
+  opacity: 1;
+}
+:root .app svg.spin {
+  animation: none !important;
+  stroke: transparent !important;
+  border-radius: 50% !important;
+  background: radial-gradient(circle, var(--ember) 0 2.4px, transparent 3.2px);
+  filter: drop-shadow(0 0 3px var(--ember));
+}
+:root .app .tool.running::after,
+:root .app .thread article.live::before,
+:root .app :is(.runPulse .row svg, .supergoal .glyph) {
+  animation: none !important;
+}
+:root .app .tool.running::after {
+  display: none;
+}
+
+/* ── Frame ────────────────────────────────────────────────────────────────────────── */
+:root .app {
+  gap: 0 !important;
+  padding: 0 !important;
+}
+:root .app .main {
+  min-width: 0;
+}
+
+/* Sidebar: an index of the collection. Text, not buttons. */
+:root .app .sidebar {
+  width: clamp(232px, 18vw, 264px);
+  margin: 0;
+  padding: 12px 12px 10px;
+  border: 0 !important;
+  border-right: 1px solid var(--rule) !important;
+  background: color-mix(in srgb, var(--rail) 78%, transparent) !important;
+}
+:root .app .sidebar > header {
+  height: 38px;
+  padding: 0 4px 0 6px;
+  margin-bottom: 10px;
+}
+:root .app .sidebar .wordmark {
+  font: 500 12px/1 var(--type);
+  letter-spacing: 0.28em;
+}
+:root .app .sidebar .navigation {
+  gap: 0;
+}
+:root .app .sidebar .navigation button {
+  min-height: 29px;
+  padding: 0 8px;
+  gap: 10px;
+  font: 400 12px/1.2 var(--type);
+  color: var(--quiet);
+  background: none;
+  border: 0;
+}
+:root .app .sidebar .navigation button:hover {
+  color: var(--ink);
+  background: var(--wash);
+}
+:root .app .sidebar .navigation button:not(.new) > svg {
+  display: none;
+}
+:root .app .sidebar .navigation button.new {
+  min-height: 33px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  background: none;
+}
+:root .app .sidebar .navigation button.new:hover {
+  border-color: color-mix(in srgb, var(--ink) 50%, transparent);
+}
+:root .app .sidebar .navigation button.new svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ink);
+}
+:root .app .sidebar .navigation.bottom {
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+}
+:root .app .sidebar .history {
+  margin-top: 14px;
+  border-top: 1px solid var(--rule);
+  padding-top: 4px;
+}
+:root .app .sidebar .sectionLabel {
+  min-height: 30px;
+  padding: 10px 8px 4px;
+}
+:root .app .sidebar .sectionLabel .iconBtn {
+  width: 24px;
+  height: 24px;
+  color: var(--faint);
+}
+:root .app .sidebar .sectionLabel .iconBtn:hover {
+  color: var(--ink);
+}
+:root .app .sidebar .session {
+  min-height: 32px;
+  background: none;
+}
+:root .app .sidebar .session > button {
+  padding: 0 6px 0 8px;
+  background: none !important;
+}
+:root .app .sidebar .session::before {
+  display: none;
+}
+:root .app .sidebar .session.selected {
+  background: var(--wash);
+  box-shadow: inset 1px 0 0 var(--ink) !important;
+}
+:root .app .sidebar .noSessions {
+  padding: 8px 10px;
+  font: italic 400 13.5px/1.45 var(--serif);
+  color: var(--faint);
+}
+:root .app .sidebar .engine {
+  margin: 6px 0 0;
+  padding: 10px 8px 2px;
+  gap: 10px;
+  font: 400 11px/1.3 var(--type);
+  color: var(--quiet);
+  border: 0 !important;
+  border-top: 1px solid var(--rule) !important;
+  background: none !important;
+}
+:root .app .sidebar .engine small {
+  color: var(--faint);
+  font: inherit;
+}
+:root .app .sidebar .engine .dot {
+  width: 5px;
+  height: 5px;
+  background: var(--quiet);
+}
+:root .app .sidebar .engine svg {
+  width: 13px;
+  height: 13px;
+  color: var(--faint);
+}
+:root .app .activity .job {
+  border: 0;
+  border-left: 1px solid var(--ember);
+  background: none;
+  padding-left: 10px;
+}
+:root .app .activity .job .ellipsis {
+  font: 400 13.5px/1.3 var(--serif);
+  color: var(--ink);
+}
+
+/* Top bar: a line of type. Toggles carry a small square, filled when on. */
+:root .app .top {
+  height: 50px;
+  padding: 0 max(18px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px)) 0 18px;
+  gap: 2px;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+:root .app .top :is(button, .chip) {
+  height: 28px;
+  padding: 0 8px;
+  gap: 7px;
+  border: 0;
+  background: none;
+  font: 400 11.5px var(--type);
+  letter-spacing: 0.01em;
+  color: var(--quiet);
+}
+:root .app .top :is(button, .chip):hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--wash);
+}
+:root .app .top :is(.chip.on, .chip[aria-pressed="true"], .teamBtn.active) {
+  color: var(--ink);
+  background: none;
+}
+:root .app .top .folder {
+  color: var(--ink);
+  font-weight: 500;
+}
+:root .app .top .folder > svg:first-child,
+:root .app .top .teamBtn > svg,
+:root .app .top .chip:not(.warn) > svg {
+  display: none;
+}
+:root .app .top .folder > svg:last-child {
+  width: 11px;
+  height: 11px;
+  color: var(--faint);
+}
+:root .app .top .divider {
+  margin: 0 6px 0 2px;
+  color: var(--rule-strong);
+}
+:root .app .top .title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 400 14.5px/1 var(--serif);
+  color: var(--ink);
+}
+:root .app .top .title .no {
+  font: 400 10.5px var(--type);
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+:root .app .top .modeLight {
+  width: 5px !important;
+  height: 5px !important;
+  margin-left: 1px;
+  border: 1px solid currentColor;
+  background: none !important;
+  opacity: 0.8;
+}
+:root .app .top :is(.chip.on, .chip[aria-pressed="true"]) .modeLight {
+  background: currentColor !important;
+}
+:root .app .top .chip .iris {
+  width: 14px;
+  height: 14px;
+  filter: none !important;
+}
+:root .app .top .chip .iris :is(.ring, .hole, line) {
+  stroke: currentColor;
+  stroke-width: 1.2;
+}
+:root .app .top .teamBtn b {
+  font: 400 10.5px var(--type);
+  color: var(--faint);
+}
+:root .app .iconBtn {
+  color: var(--quiet);
+  background: none;
+  border: 0;
+}
+:root .app .iconBtn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--wash);
+}
+:root .app .iconBtn svg {
+  width: 15px;
+  height: 15px;
+}
+:root .app :is(svg.accent, .accent) {
+  color: var(--ink) !important;
+}
+
+/* ── Conversation: a transcript. Time in the left margin, the glass in the right ─── */
+:root .app .work.talk .scroll {
+  container: reading / inline-size;
+}
+:root .app .thread {
+  width: min(100% - 64px, 680px);
+  padding: 56px 0 20px;
+}
+:root .app .thread article {
+  position: relative;
+}
+:root .app .thread article.assistant {
+  padding: 0 !important;
+  margin: 0 0 10px;
+  border: 0 !important;
+  background: none !important;
+}
+:root .app .thread article.assistant::before {
+  display: none !important;
+}
+:root .app .thread article.user {
+  margin: 38px 0 18px;
+}
+:root .app .thread .bubble {
+  padding: 1px 0 1px 18px !important;
+  border: 0 !important;
+  border-left: 1px solid var(--rule-strong) !important;
+  background: none !important;
+  font: 400 15.5px/1.56 var(--serif) !important;
+  color: var(--ink) !important;
+  max-width: none !important;
+}
+:root .app .thread .byline {
+  margin-bottom: 6px;
+  gap: 6px;
+  font: 400 10.5px/1.4 var(--type) !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+:root .app .thread .byline span {
+  font: inherit;
+  color: var(--faint);
+}
+:root .app .thread .markdown {
+  font: 400 15px/1.66 var(--serif);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  color: var(--ink);
+  hanging-punctuation: first;
+}
+:root .app .thread .markdown :is(table, pre, code, kbd, td, th) {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+:root .app .thread .markdown :is(h1, h2, h3, h4) {
+  font-family: var(--serif);
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  margin: 1.5em 0 0.45em;
+}
+:root .app .thread .markdown h1 {
+  font-size: 1.5em;
+  font-style: normal;
+}
+:root .app .thread .markdown h2 {
+  font-size: 1.28em;
+}
+:root .app .thread .markdown h3 {
+  font-size: 1.08em;
+}
+:root .app .thread .markdown h4 {
+  font: 400 10.5px var(--type);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+:root .app .thread .markdown blockquote {
+  margin: 1em 0;
+  padding: 0 0 0 18px;
+  border-left: 1px solid var(--rule-strong);
+  background: none;
+  font-style: italic;
+  color: var(--quiet);
+}
+:root .app .thread .markdown hr {
+  border: 0;
+  height: 1px;
+  margin: 2em 30%;
+  background: var(--rule-strong);
+}
+:root .app .thread .markdown :is(ul, ol) > li::marker {
+  color: var(--faint);
+  font-family: var(--type);
+  font-size: 0.8em;
+}
+:root .app .thread .markdown strong {
+  font-weight: 600;
+}
+:root .app .thread .markdown :not(pre) > code {
+  padding: 0.06em 0.3em;
+  border: 0;
+  background: var(--wash-strong);
+  font-size: 0.82em;
+}
+:root .app .tableWrap {
+  border: 0;
+  border-top: 1px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule-strong);
+  background: none;
+}
+:root .app .markdown table {
+  font: 400 12px/1.5 var(--type);
+  border-collapse: collapse;
+}
+:root .app .markdown :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none !important;
+  padding: 6px 14px 6px 0;
+}
+:root .app .markdown th {
+  font-weight: 400;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+/* Code: a cut sheet. */
+:root .app .code {
+  border: 1px solid var(--rule) !important;
+  background: color-mix(in srgb, var(--sheet) 82%, transparent) !important;
+}
+:root .app .code > :first-child:not(pre) {
+  border-bottom: 1px solid var(--rule);
+  font: 400 10px var(--type);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+:root .app :is(.code pre, .markdown pre, pre.output, pre.diff, .tool pre) {
+  font: 400 12.25px/1.62 var(--type) !important;
+  background: none;
+  border: 0;
+}
+/* A diff in the specimen's own materials: vitrified glass and iron stain. */
+:root .app .diff .add {
+  color: var(--vitreous);
+  background: color-mix(in srgb, var(--vitreous) 9%, transparent);
+}
+:root .app .diff .del {
+  color: var(--oxide);
+  background: color-mix(in srgb, var(--oxide) 8%, transparent);
+}
+:root .app .diff .hunk {
+  color: var(--faint);
+}
+
+/* Message tools appear when you reach for them. Times stay. */
+:root .app .thread .actions {
+  gap: 0;
+  margin-top: 4px;
+  min-height: 24px;
+}
+:root .app .thread .actions .iconBtn {
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+:root .app .thread article:is(:hover, :focus-within) .actions .iconBtn {
+  opacity: 1;
+}
+:root .app .thread .actions .iconBtn svg {
+  width: 13px;
+  height: 13px;
+}
+:root .app .thread .actions small {
+  font: 400 10.5px var(--type);
+  color: var(--faint);
+  letter-spacing: 0.02em;
+}
+@container reading (min-width: 920px) {
+  :root .app .thread article.user .actions small {
+    position: absolute;
+    top: 6px;
+    right: calc(100% + 26px);
+    width: 64px;
+    margin: 0;
+    text-align: right;
+  }
+  :root .app .thread article.assistant .actions small {
+    margin-left: 6px;
+  }
+}
+
+/* Tool rows: each one carries the twig its calls grew. */
+:root .app .thread :is(details.turnTools, details.tool) {
+  margin: 6px 0;
+  padding: 0;
+  border: 0 !important;
+  background: none !important;
+  font: 400 11.5px/1.5 var(--type);
+  color: var(--quiet);
+}
+:root .app .thread details.tool::before {
+  display: none;
+}
+:root .app .thread :is(details.turnTools, details.tool) > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0;
+  list-style: none;
+  cursor: pointer;
+  color: var(--quiet);
+}
+:root .app .thread :is(details.turnTools, details.tool) > summary::-webkit-details-marker {
+  display: none;
+}
+:root .app .thread :is(details.turnTools, details.tool) > summary:hover {
+  color: var(--ink);
+}
+:root .app .thread details.turnTools > summary > span:first-of-type {
+  color: var(--ink);
+}
+:root .app .thread details.tool summary strong {
+  font: 500 11.5px var(--type);
+  color: var(--ink);
+}
+:root .app .thread details.tool summary > svg:not(.twig) {
+  width: 12px;
+  height: 12px;
+  color: var(--faint);
+}
+:root .app .thread details.tool summary > svg.lucide-chevron-down {
+  display: none;
+}
+:root .app .thread details.tool summary .success {
+  color: var(--faint) !important;
+}
+:root .app .thread :is(.turnTools .error, details.tool .error, details.tool[data-kind="error"] summary strong) {
+  color: var(--ink) !important;
+  font-weight: 500;
+}
+:root .app .thread details[open] > summary {
+  color: var(--ink);
+}
+:root .app .thread details.turnTools[open] {
+  padding: 0 0 6px 13px;
+  border-left: 1px solid var(--rule) !important;
+  margin-left: -14px;
+}
+:root .app .thread details.tool > div {
+  margin: 4px 0 8px 22px;
+  padding: 8px 12px;
+  border-left: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--sheet) 70%, transparent);
+}
+.twig {
+  flex: none;
+  overflow: visible;
+  fill: none;
+  stroke: var(--quiet);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.twig .stem {
+  stroke: var(--faint);
+}
+.twig .bead {
+  stroke: none;
+  fill: var(--ink);
+}
+.twig .tip {
+  stroke: none;
+  fill: var(--ember);
+  filter: drop-shadow(0 0 2px var(--ember));
+}
+details[open] > summary .twig,
+summary:hover .twig {
+  stroke: var(--ink);
+}
+
+/* Between speakers: a rule with the names on it. */
+:root .app .thread .handoff {
+  margin: 34px 0 26px;
+  font: 400 10px var(--type);
+  letter-spacing: 0.14em;
+  color: var(--faint);
+}
+:root .app .thread .handoff::before,
+:root .app .thread .handoff::after {
+  background: var(--rule);
+}
+:root .app .thread .handoff b {
+  font-weight: 500;
+  color: var(--quiet);
+}
+:root .app .thread .recalled {
+  font: 400 10px var(--type);
+  letter-spacing: 0.1em;
+  color: var(--faint);
+}
+:root .app .thread .recalled i {
+  width: 4px;
+  height: 4px;
+  background: var(--faint);
+}
+:root .app .thread .busy {
+  margin: 18px 0 8px;
+  gap: 10px;
+  font: italic 400 12px var(--type);
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--quiet);
+}
+:root .app .thread details.summary {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  padding: 8px 0;
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+:root .app .thread > .secondary.full {
+  margin: 0 0 28px;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  color: var(--faint);
+}
+:root .app :is(.thread, .writer, .dialogBody, .inspector, .splash) .warning {
+  padding: 8px 12px 8px 26px;
+  position: relative;
+  border: 0;
+  border-left: 1px solid var(--ink);
+  background: var(--wash);
+  color: var(--ink);
+  font: 400 12px/1.5 var(--type);
+}
+:root .app :is(.thread, .writer, .dialogBody, .inspector, .splash) .warning::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 14px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50% !important;
+  background: var(--ink);
+}
+:root .app .thread .pictures img,
+:root .app .markdown img {
+  border: 1px solid var(--rule) !important;
+}
+
+/* The folio: every conversation opens on its own catalogue entry. */
+.folio {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 0 46px;
+  padding: 0 0 22px;
+  border-bottom: 1px solid var(--rule);
+  font: 400 11.5px/1.55 var(--type);
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.folio .no {
+  margin-bottom: 6px;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+.folio h1 {
+  margin: 0 0 10px;
+  font: 400 31px/1.14 var(--serif);
+  font-style: normal;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.folio span:last-child {
+  color: var(--faint);
+}
+
+/* ── Writer: the composer, its strips and the readout ─────────────────────────────── */
+:root .app .writer {
+  width: min(100% - 64px, 760px);
+}
+:root .app .talk .writer {
+  width: min(100% - 64px, 720px);
+}
+:root .app .talk.wideChat :is(.writer, .thread) {
+  width: calc(100% - 64px);
+}
+:root .app .composer {
+  padding: 13px 14px 8px 18px !important;
+  border: 1px solid var(--rule-strong) !important;
+  background: color-mix(in srgb, var(--sheet) 94%, transparent) !important;
+}
+:root .app .composer.focused {
+  border-color: color-mix(in srgb, var(--ink) 42%, transparent) !important;
+}
+:root .app .composer .beam,
+:root .app .composer::before,
+:root .app .composer::after {
+  display: none !important;
+}
+:root .app .composer textarea {
+  font: 400 16px/1.5 var(--serif) !important;
+  color: var(--ink) !important;
+  caret-color: var(--ember);
+}
+:root .app .composer textarea::placeholder {
+  font-style: italic;
+  color: var(--faint);
+}
+:root .app .composer .controls {
+  gap: 2px;
+  margin-top: 4px;
+}
+:root .app .composer .controls :is(button, select) {
+  height: 26px;
+  padding: 0 7px;
+  gap: 6px;
+  border: 0 !important;
+  background: none !important;
+  font: 400 11.5px var(--type) !important;
+  color: var(--quiet) !important;
+}
+:root .app .composer .controls :is(button, select):hover:not(:disabled) {
+  color: var(--ink) !important;
+  background: var(--wash) !important;
+}
+:root .app .composer .controls .mode > svg:first-child,
+:root .app .composer .controls .level > svg {
+  display: none;
+}
+:root .app .composer .controls button > svg.lucide-chevron-down {
+  width: 11px;
+  height: 11px;
+  color: var(--faint);
+}
+:root .app .composer .controls .iconBtn {
+  width: 28px;
+  padding: 0;
+}
+/* The send key: a square of ink. Hollow until there is something to send. */
+:root .app .composer .send {
+  width: 30px !important;
+  height: 30px !important;
+  margin-left: 6px;
+  padding: 0 !important;
+  border: 1px solid var(--ink) !important;
+  background: var(--ink) !important;
+  color: var(--ground) !important;
+}
+:root .app .composer .send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 86%, var(--ground)) !important;
+  color: var(--ground) !important;
+}
+:root .app .composer .send:disabled {
+  border-color: var(--rule-strong) !important;
+  background: none !important;
+  color: var(--faint) !important;
+}
+:root .app .composer .send svg {
+  width: 15px;
+  height: 15px;
+}
+:root .app .composer .files button,
+:root .app .composer .files .vision {
+  border: 1px solid var(--rule) !important;
+  background: var(--wash) !important;
+  font: 400 11px var(--type);
+  color: var(--quiet);
+}
+:root .app .slash {
+  border: 1px solid var(--rule-strong) !important;
+  background: var(--sheet-2) !important;
+  box-shadow: var(--cast) !important;
+}
+:root .app .slash button {
+  font: 400 12px var(--type);
+  color: var(--quiet);
+}
+:root .app .slash button.active {
+  background: var(--wash-strong);
+  color: var(--ink);
+}
+:root .app .slash code {
+  color: var(--ink);
+  background: none;
+}
+:root .app .queueStack .queue {
+  border: 0 !important;
+  border-left: 1px solid var(--rule-strong) !important;
+  background: none !important;
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+:root .app .queue .forceBtn {
+  border: 1px solid var(--rule-strong);
+  background: none;
+  color: var(--ink);
+}
+:root .app .jump {
+  border: 1px solid var(--rule-strong) !important;
+  background: var(--sheet-2) !important;
+  font: 400 11px var(--type);
+  color: var(--ink);
+  box-shadow: var(--cast) !important;
+}
+:root .app .runPulse {
+  border: 0 !important;
+  border-left: 1px solid var(--ember) !important;
+  background: color-mix(in srgb, var(--sheet) 80%, transparent) !important;
+  font: 400 11.5px var(--type);
+}
+:root .app .runPulse .row svg.accent {
+  color: var(--ember) !important;
+}
+:root .app .runPulse strong {
+  font: italic 400 12px var(--type);
+  color: var(--ink);
+}
+:root .app .runPulse .steps span {
+  border: 0;
+  background: none;
+  font: 400 11px var(--type);
+  color: var(--faint);
+}
+:root .app .runPulse .steps span.now {
+  color: var(--ink);
+}
+:root .app .runPulse .steps button {
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px;
+}
+:root .app :is(.supergoal, .resumeBar) {
+  border: 0 !important;
+  border-left: 1px solid var(--rule-strong) !important;
+  background: color-mix(in srgb, var(--sheet) 70%, transparent) !important;
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+:root .app :is(.supergoal.running, .supergoal.ready) {
+  border-left-color: var(--ember) !important;
+}
+:root .app .readout {
+  border: 0 !important;
+  background: none !important;
+  font: 400 10.5px var(--type);
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+:root .app .readout b {
+  color: var(--quiet);
+  font-weight: 500;
+}
+:root .app .readout .chip {
+  height: 20px !important;
+  border: 1px solid var(--rule) !important;
+  background: none !important;
+  color: var(--quiet);
+}
+:root .app .readout .low {
+  color: var(--ink);
+}
+:root .app .setup {
+  border: 1px solid var(--rule-strong) !important;
+  background: var(--sheet) !important;
+}
+:root .app .setup strong {
+  font: 400 16px var(--serif);
+}
+:root .app .setup small {
+  font: 400 11.5px/1.5 var(--type);
+  color: var(--quiet);
+}
+
+/* ── Buttons, fields and switches ─────────────────────────────────────────────────── */
+:root .app :is(.primary, .secondary, .chip):not(.top *, .composer *) {
+  font-family: var(--type);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+:root .app .primary {
+  border: 1px solid var(--ink) !important;
+  background: var(--ink) !important;
+  color: var(--ground) !important;
+}
+:root .app .primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 86%, var(--ground)) !important;
+}
+:root .app .primary :is(svg) {
+  color: inherit;
+}
+:root .app .secondary {
+  border: 1px solid var(--rule-strong) !important;
+  background: none !important;
+  color: var(--ink) !important;
+}
+:root .app .secondary:hover:not(:disabled) {
+  background: var(--wash) !important;
+  border-color: color-mix(in srgb, var(--ink) 40%, transparent) !important;
+}
+:root .app :is(.secondary.active, .secondary[aria-pressed="true"]) {
+  border-color: var(--ink) !important;
+  background: var(--wash-strong) !important;
+}
+:root .app :is(.field, input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea):not(.composer textarea) {
+  border: 1px solid var(--rule-strong);
+  background: color-mix(in srgb, var(--ground) 70%, transparent);
+  color: var(--ink);
+  font-family: var(--type);
+}
+:root .app :is(.field, input, select, textarea):not(.composer textarea):focus {
+  border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+  outline: none;
+}
+:root .app input[type="range"] {
+  accent-color: var(--ink);
+  height: 14px;
+}
+/* A switch is a slide with a square block. */
+:root .app .toggle {
+  width: 28px !important;
+  height: 14px !important;
+  padding: 0 !important;
+  border: 1px solid var(--rule-strong) !important;
+  background: none !important;
+  position: relative;
+}
+:root .app .toggle span {
+  position: absolute;
+  top: 2px !important;
+  left: 2px !important;
+  width: 8px !important;
+  height: 8px !important;
+  background: var(--faint) !important;
+  transform: none !important;
+  transition: left 0.14s ease-out, background 0.14s;
+}
+:root .app .toggle[aria-checked="true"] {
+  border-color: var(--ink) !important;
+}
+:root .app .toggle[aria-checked="true"] span {
+  left: 16px !important;
+  background: var(--ink) !important;
+}
+:root .app kbd {
+  border: 0;
+  background: none;
+  font: 400 10.5px var(--type);
+  color: var(--faint);
+}
+
+/* ── Labels: engraved, small, tracked ─────────────────────────────────────────────── */
+:root .app :is(.sectionLabel, .etched, .deck header > span) {
+  font: 400 10px/1.4 var(--type) !important;
+  letter-spacing: 0.16em !important;
+  text-transform: uppercase;
+  color: var(--faint) !important;
+}
+:root .app .sectionLabel svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Dialogs: a sheet laid on the ground, lit from the left ───────────────────────── */
+:root .app dialog:not(.vista, .gallery) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+}
+:root .app dialog::backdrop {
+  background: color-mix(in srgb, var(--ground) 62%, transparent);
+  backdrop-filter: none;
+}
+:root .app dialog:not(.vista, .gallery):has(.dialogBody),
+:root .app .dialogBody {
+  background: var(--sheet-2) !important;
+  border: 0;
+  color: var(--ink);
+  font-family: var(--type);
+}
+:root .app dialog:not(.vista, .gallery):has(.dialogBody) {
+  border: 1px solid var(--rule-strong) !important;
+  box-shadow: var(--cast) !important;
+}
+:root .app .dialogBody > header {
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+:root .app .dialogBody > header h2 {
+  font: 400 23px/1.2 var(--serif) !important;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+:root .app .dialogBody p:not(.mono, .warning) {
+  font-family: var(--serif);
+  font-size: 14px;
+  line-height: 1.55;
+}
+:root .app .dialogBody :is(small, .hint) {
+  font-family: var(--type);
+}
+:root .app .dialogBody .hint {
+  border: 0;
+  border-left: 1px solid var(--rule-strong);
+  background: none;
+  padding: 2px 0 2px 14px;
+  font: 400 11.5px/1.55 var(--type);
+  color: var(--quiet);
+}
+:root .app .dialogBody .hint svg {
+  display: none;
+}
+:root .app .dialogBody .options {
+  border-top: 1px solid var(--rule);
+}
+:root .app .dialogBody .options > button {
+  min-height: 38px;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  font: 400 13.5px var(--serif);
+  color: var(--ink);
+}
+:root .app .dialogBody .options > button small {
+  font: 400 11px var(--type);
+  color: var(--faint);
+}
+:root .app .dialogBody .options > button > svg:first-child {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+:root .app .dialogBody .options > button.hovered,
+:root .app .dialogBody .options > button:hover {
+  background: var(--wash-strong);
+}
+:root .app .dialogBody .options .glyph {
+  width: 18px;
+  height: 18px;
+}
+:root .app .pickerFoot,
+:root .app .modalFoot {
+  border-top: 1px solid var(--rule);
+  font: 400 10.5px var(--type);
+  color: var(--faint);
+}
+:root .app .modalFoot small {
+  color: var(--faint);
+}
+:root .app .dialogBody .stat {
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  font: 400 12px var(--type);
+}
+:root .app .dialogBody .stat small {
+  font: 400 11px/1.5 var(--type);
+  color: var(--faint);
+}
+:root .app .settingTabs {
+  gap: 0;
+  border-bottom: 1px solid var(--rule);
+}
+:root .app .settingTabs button {
+  border: 0 !important;
+  background: none !important;
+  border-bottom: 1px solid transparent !important;
+  margin-bottom: -1px;
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+:root .app .settingTabs button > svg {
+  display: none;
+}
+:root .app .settingTabs button.active {
+  color: var(--ink);
+  border-bottom-color: var(--ink) !important;
+}
+:root .app pre.approval,
+:root .app div.approval {
+  border: 1px solid var(--rule) !important;
+  background: var(--ground) !important;
+  font: 400 12px/1.6 var(--type);
+}
+:root .app .dialogBody .mono {
+  font: 400 11.5px var(--type);
+  color: var(--quiet);
+}
+
+/* ── Inspector and dock: the same rail, on the other side ─────────────────────────── */
+:root .app .inspector {
+  margin: 0 !important;
+  border: 0 !important;
+  border-left: 1px solid var(--rule) !important;
+  background: color-mix(in srgb, var(--rail) 86%, transparent) !important;
+  font: 400 12px var(--type);
+}
+:root .app .inspector header {
+  border-bottom: 1px solid var(--rule);
+}
+:root .app .inspector header button {
+  color: var(--quiet);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid transparent;
+}
+:root .app .inspector header button:is(.active, :hover) {
+  color: var(--ink);
+  background: none;
+  border-bottom-color: var(--ink);
+}
+:root .app .inspector :is(.panel, .bench, .card, .meter, .cacheStats, .tiles > *) {
+  border: 0 !important;
+  border-top: 1px solid var(--rule) !important;
+  background: none !important;
+}
+:root .app .inspector :is(.stat, .row) {
+  font: 400 11.5px var(--type);
+}
+:root .app .inspector p {
+  font: 400 13px/1.55 var(--serif);
+  color: var(--quiet);
+}
+:root .app .cacheTrack,
+:root .app .meter,
+:root .app .gauge {
+  background: var(--rule) !important;
+}
+:root .app .cacheTrack i {
+  background: var(--quiet) !important;
+}
+:root .app .cacheTrack i + i {
+  background: var(--faint) !important;
+}
+:root .app .dock {
+  border: 0 !important;
+  border-top: 1px solid var(--rule-strong) !important;
+  background: var(--rail) !important;
+}
+:root .app .dock :is(.urlbar, header) {
+  font: 400 11.5px var(--type);
+}
+
+/* ── Toast: a slip of paper ───────────────────────────────────────────────────────── */
+:root .app .toast {
+  border: 1px solid var(--rule-strong) !important;
+  background: var(--sheet-2) !important;
+  color: var(--ink) !important;
+  font: 400 12px/1.5 var(--type);
+  box-shadow: var(--cast) !important;
+}
+
+/* ── Splash: the mark and one line ────────────────────────────────────────────────── */
+.splash {
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--type);
+}
+.splash .busy {
+  font: italic 400 12px var(--type);
+  color: var(--quiet);
+  letter-spacing: 0.01em;
+  text-transform: none;
+}
+.splash .busy::before {
+  display: none;
+}
+
+/* ── Scenery: the landscape replaces the sand. The room stays the same ────────────── */
+.horizon::after {
+  background:
+    linear-gradient(90deg, rgb(var(--veil) / 0.55), rgb(var(--veil) / 0.12) 34%, transparent 58%),
+    linear-gradient(to bottom, rgb(var(--veil) / 0.42), transparent 18%, transparent 58%, rgb(var(--veil) / 0.78)) !important;
+}
+:root .app:has(.horizon) .sidebar {
+  background: rgb(var(--veil) / 0.8) !important;
+}
+:root .app:has(.horizon) .inspector {
+  background: rgb(var(--veil) / 0.9) !important;
+}
+:root .app:has(.horizon) .top {
+  background: linear-gradient(to bottom, rgb(var(--veil) / 0.5), rgb(var(--veil) / 0));
+  border-bottom-color: transparent;
+}
+:root .app:has(.horizon) .work.talk {
+  background: rgb(var(--veil) / var(--reading, 86%)) !important;
+  border: 0 !important;
+}
+:root .app:has(.horizon) .work.welcome .composer {
+  background: rgb(var(--veil) / 0.9) !important;
+}
+:root .app:has(.horizon) .readout {
+  background: none !important;
+}
+:root .app:has(.horizon) .welcome .overlook {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  min-height: 0;
+  padding: 22px clamp(24px, 4vw, 52px) 22px !important;
+  text-align: left;
+}
+:root .app:has(.horizon) .overlook .label {
+  position: static;
+  max-width: min(420px, 60%);
+}
+:root .app:has(.horizon) .overlook .label :is(span, .no) {
+  color: color-mix(in srgb, var(--ink) 72%, transparent);
+}
+:root .app :is(.sceneRail, .deckToggle) {
+  height: auto;
+  padding: 0;
+  gap: 0;
+  border: 0 !important;
+  background: none !important;
+}
+:root .app .sceneRail button,
+:root .app .deckToggle {
+  height: 26px;
+  padding: 0 8px;
+  gap: 7px;
+  border: 0 !important;
+  background: none !important;
+  font: 400 11.5px var(--type) !important;
+  color: color-mix(in srgb, var(--ink) 78%, transparent) !important;
+}
+:root .app .sceneRail button:hover,
+:root .app .deckToggle:hover {
+  color: var(--ink) !important;
+  background: rgb(var(--veil) / 0.5) !important;
+}
+:root .app .sceneRail button[aria-pressed="true"] {
+  color: var(--ink) !important;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+:root .app .sceneRail svg,
+:root .app .deckToggle svg {
+  width: 13px;
+  height: 13px;
+}
+:root .app .deckToggle {
+  margin: 10px auto 0;
+}
+:root .app .deck {
+  border: 0;
+  background: none;
+}
+:root .app .deck :is(.pick, .tiles > *, .quotas > *, .panel) {
+  border: 1px solid var(--rule) !important;
+  background: rgb(var(--veil) / 0.88) !important;
+}
+
+/* Settings: the grounds as plates. */
+:root .app .scenes button {
+  height: 72px;
+  align-items: flex-end;
+  padding: 8px 10px;
+  border: 1px solid var(--rule-strong) !important;
+  background: var(--plate) center / cover !important;
+  font: 400 11px var(--type) !important;
+  letter-spacing: 0.06em;
+  text-transform: none;
+  color: #efe8dc !important;
+}
+:root .app .scenes button.studio {
+  --plate: var(--sand-plate, #11100e);
+}
+:root .app .scenes button span {
+  padding: 1px 5px;
+  background: #0d0c0bcc;
+}
+:root .app .scenes [aria-pressed="true"] {
+  outline: 1px solid var(--ink) !important;
+  outline-offset: 3px;
+}
+
+/* ── Compact windows ──────────────────────────────────────────────────────────────── */
+@media (max-width: 1120px) {
+  :root .app .sidebar {
+    width: 220px;
+  }
+  :root .app .top .chip span {
+    display: none;
+  }
+  :root .app .top .chip:not(.warn) > svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+  }
+}
+@media (max-width: 820px) {
+  :root .app .top .title .no {
+    display: none;
+  }
+  :root .app .thread {
+    width: calc(100% - 36px);
+  }
+  :root .app .writer,
+  :root .app .talk .writer {
+    width: calc(100% - 24px);
+  }
+}
+:root .app .top .title {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+:root .app .top .title > .ellipsis {
+  min-width: 0;
+}
+:root .app .top .title .glyph {
+  width: 16px;
+  height: 16px;
+}
+
+/* ── Corrections after the first look ─────────────────────────────────────────────── */
+:root .app .composer textarea:is(:focus, :focus-visible) {
+  outline: none !important;
+  border: 0 !important;
+  background: none !important;
+}
+:root .app .top .chip .iris,
+:root .app .top .chip .iris * {
+  fill: none !important;
+  stroke: currentColor !important;
+  color: inherit !important;
+}
+:root .app .top .chip.warn {
+  color: var(--ink);
+}
+:root .app .sidebar .updateNow {
+  height: 24px;
+  padding: 0 6px !important;
+  border: 0 !important;
+  background: none !important;
+  font: 400 11px var(--type) !important;
+  color: var(--ink) !important;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 4px;
+}
+:root .app .sidebar .updateNow:hover {
+  text-decoration-color: currentColor;
+}
+:root .app .thread article.assistant .actions small {
+  order: -1;
+  margin: 0 8px 0 0;
+}
+/* The label over a landscape: the same museum label, set in the open. */
+.overlook .label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font: 400 11.5px/1.55 var(--type);
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.overlook .label :is(.no, button.no) {
+  align-self: flex-start;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  cursor: pointer;
+}
+.overlook .label strong {
+  margin-bottom: 6px;
+  font: 400 21px/1.22 var(--serif);
+  letter-spacing: -0.012em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+/* Context: a square vessel with its fill drawn as one line along the base. */
+:root .app .gauge {
+  width: 84px;
+  height: 84px;
+  border: 1px solid var(--rule-strong);
+  background: linear-gradient(90deg, var(--ink) calc(var(--p) * 1%), var(--rule) 0) left bottom / 100% 2px no-repeat !important;
+}
+:root .app .gauge b {
+  font: 400 22px/1 var(--serif);
+  font-variant-numeric: lining-nums;
+}
+:root .app .gauge small {
+  font: 400 9.5px var(--type);
+  letter-spacing: 0.14em;
+  color: var(--faint);
+}
+/* Over a landscape, the label rests in a pool of shade, never in a box. */
+:root .app:has(.horizon) .overlook .label {
+  margin: -28px -40px;
+  padding: 28px 40px;
+  background: radial-gradient(closest-side, rgb(var(--veil) / 0.62), rgb(var(--veil) / 0.3) 60%, transparent);
+}
+/* The placard: the room's name and age. */
+.placard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: 400 10.5px/1.5 var(--type);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.placard strong {
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+.plate > .placard {
+  position: absolute;
+  z-index: 1;
+  top: 24px;
+  left: clamp(24px, 4cqw, 52px);
+}
+.plate .section-tools {
+  top: max(5%, 84px) !important;
+}
+:root .app:has(.horizon) .overlook .caption {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin: -28px -40px;
+  padding: 28px 40px;
+  background: radial-gradient(closest-side, rgb(var(--veil) / 0.62), rgb(var(--veil) / 0.3) 60%, transparent);
+}
+:root .app:has(.horizon) .overlook .caption .label {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+:root .app:has(.horizon) .overlook .placard :is(span, strong) {
+  color: color-mix(in srgb, var(--ink) 70%, transparent);
+}
+:root .app:has(.horizon) .overlook .caption {
+  width: min(460px, 72%);
+}
+:root .app:has(.horizon) .overlook .caption .label {
+  max-width: none;
+}
+/* Brand marks keep their shape and lose their colour. */
+:root .app .vendor {
+  color: var(--quiet) !important;
+  background: none !important;
+  border: 1px solid var(--rule) !important;
+  filter: grayscale(1);
+}
+/* A widened column has no margin to hold the time codes. */
+:root .app .talk.wideChat .thread article.user .actions small {
+  position: static;
+  width: auto;
+  text-align: left;
+}

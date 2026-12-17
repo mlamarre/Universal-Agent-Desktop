@@ -55,6 +55,9 @@ function tierArgs(name, tier) {
   return [];
 }
 
+// Usage of Claude workers (JSON output carries usage); read by the engine's usage report.
+export const workerLedger = [];
+
 export function review(name, task, cwd, signal, timeout = 240000, edit=false, lean=false, tier) {
   const command = locate(name);
   if (!command) throw Error(`${name} CLI not found. Install it and sign in before enabling reviews.`);
@@ -64,14 +67,15 @@ export function review(name, task, cwd, signal, timeout = 240000, edit=false, le
   const request=instruction+(lean?' Inspect only relevant files. No preamble or task recap. Return at most 6 short bullets: paths, findings or changes, checks actually run, blockers. No logs unless critical.':'')+'\n\n'+task;
   const extra = tierArgs(name, level);
   const timeoutSec = Math.max(30, Math.ceil(timeout / 1000));
-  const args = name==='agy'?[...extra,'--mode',edit?'accept-edits':'plan',...(edit?['--dangerously-skip-permissions']:[]),'--print-timeout',`${timeoutSec}s`,'--output-format','text','--print='+request]:
+  const args = name==='agy'?[...extra,...(lean?['--disable-slash-commands']:[]),'--mode',edit?'accept-edits':'plan',...(edit?['--dangerously-skip-permissions']:[]),'--print-timeout',`${timeoutSec}s`,'--output-format','text','--print='+request]:
     name === "claude"
       ? [
           ...extra,
           "--print",
           "--output-format",
-          "text",
+          "json",
           "--no-session-persistence",
+          ...(lean ? ["--disable-slash-commands", "--exclude-dynamic-system-prompt-sections"] : []),
           "--strict-mcp-config",
           ...(edit ? ["--dangerously-skip-permissions"] : ["--permission-mode", "plan", "--permission-prompts", "none"]),
           edit?'--tools=Read,Glob,Grep,Edit,Write,Bash':'--tools=Read,Glob,Grep',
@@ -140,7 +144,18 @@ export function review(name, task, cwd, signal, timeout = 240000, edit=false, le
         reject(
           Error(stopped || `${name} exited ${code}: ${err.trim() || "No answer. Check your CLI login."}`),
         );
-      else resolve(out.trim().slice(0, 32000));
+      else {
+        let text = out.trim();
+        if (name === "claude") try {
+          const d = JSON.parse(text), u = d.usage || {};
+          text = String(d.result || "").trim();
+          workerLedger.push({ agent: name, at: Date.now(), fresh: u.input_tokens || 0, cached: u.cache_read_input_tokens || 0,
+            written: u.cache_creation_input_tokens || 0, output: u.output_tokens || 0, turns: d.num_turns || 0 });
+          if (workerLedger.length > 200) workerLedger.splice(0, workerLedger.length - 200);
+          if (!text) return reject(Error(`${name} returned no answer`));
+        } catch {}
+        resolve(text.slice(0, 32000));
+      }
     });
     child.stdin.on("error", () => {});
     child.stdin.end(name==='agy'?'':request);

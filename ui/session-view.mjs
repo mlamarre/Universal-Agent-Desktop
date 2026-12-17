@@ -1,16 +1,16 @@
 export function contextUsage(session, model, live) {
   const window = model?.window;
   const measured = session.usage;
-  if (!live && window && measured?.tokens > 0 && measured.contextWindow === window && session.model === model?.key)
+  if (!live && window && measured?.tokens > 0 && measured.tokens <= window && measured.contextWindow === window && session.model === model?.key)
     return measured;
   if (!window) return null;
   // The most recent assistant request, not the cumulative session total.
   const last = session.rows.findLast(r => r.role === 'summary' || r.meter);
   const m = last?.meter;
-  if (!m) return null;
+  if (!m || (m.cli && !m.context)) return null;
   // CLI rows carry the last call's context; their summed meter counts the cache once per internal call.
   const tokens = m.context || (m.input || 0) + (m.output || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
-  if (!m.context && tokens > window) return null;
+  if (tokens > window) return null;
   return tokens ? { tokens, contextWindow: window, percent: Math.min(100, tokens * 100 / window), estimated: true } : null;
 }
 

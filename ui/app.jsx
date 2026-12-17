@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "react";
+import { usageTotals } from './usage.mjs';
 import { createRoot } from "react-dom/client";
 import {
   Plus,
@@ -73,16 +74,25 @@ import {
 import { Inspector, Settings as SettingsView } from "./panels";
 import './style.css';
 import {useJobs} from './jobs';
-import { Connections, Dock, Light, Activity, Deck, Readout, vendorOf, refreshQuota } from "./workspace";
-import { hibernationState } from "./hibernate.mjs";
+import { Connections, Dock, Activity, Deck, Readout, vendorOf, refreshQuota } from "./workspace";
+import { hibernationState, hasLocalGpuJob } from "./hibernate.mjs";
 import { Globe, Blocks, ShieldOff, Workflow, Sparkles, RotateCcw } from "lucide-react";
 import './light.css';
 import './finish.css';
 import './focus.css';
+import './atelier.css';
+import './fulgurite.css';
+import './fulgurite-chrome.css';
+import './polish.css';
+import { Label, Mark, Strike, Folio, Placard, useShape } from './Fulgurite';
+import { sandURL } from './fulgurite/ground.mjs';
+
+import { Landscape, SceneControls, SCENERY_ORDER, LEGACY_SCENES } from './horizon/Landscape';
 import { documentFile, attachmentPrompt } from './documents.js';
 import { effortFor, presetFor } from './effort.mjs';
+import { withEfforts, rankedModels, noteUse } from './model-picker.mjs';
 import { contextUsage } from './session-view.mjs';
-import {Filament,RunPulse} from './optics';
+import {RunPulse} from './optics';
 import { useSupergoals, SupergoalStrip, SupergoalDialog } from "./supergoals";
 import { Target } from "lucide-react";
 const continuePrompt = (error) =>
@@ -159,11 +169,24 @@ const shortcuts = [
   ["/help", "Keyboard shortcuts", "keys"],
 ];
 const defaults = {
-  theme:'dark',ask:false,font:'Manrope',palette:'aurora',web:true,
+  theme:'dark',ask:false,font:'Inter',palette:'aurora',accent:'ember',web:true,
   zoom: 1,
+  fontSize: 15,
+  density: 'balanced',
+  msgStyle: 'editorial',
+  chatWidth: 'standard',
+  radius: 'sharp',
+  animSpeed: 1,
+  bgBlur: 0,
+  showMeta: true,
+  colorAccents: true,
+  compactTools: true,
+  enterToSend: true,
+  autoScroll: true,
   notify: false,
   serif: false,
   reduce: false,
+  live: true,
   drafts: true,
   hibernate: true,
   instructions: "",
@@ -185,7 +208,7 @@ function persist(key, value) {
   }
 }
 function useSaved(key, initial) {
-  const [value,set]=useState(()=>{const saved=read(key,initial);if(key!=='prefs')return saved;return {...defaults,...saved,...(saved.ask===undefined?{mode:'code',theme:'dark'}:{})};});
+  const [value,set]=useState(()=>{const saved=read(key,initial);if(key!=='prefs')return saved;const scene=LEGACY_SCENES[saved.scene]||saved.scene;return {...defaults,...saved,...(scene?{scene}:{}),...(saved.ask===undefined?{mode:'code',theme:'dark'}:{})};});
   return [
     value,
     (next) => {
@@ -222,6 +245,7 @@ function App() {
   const [sidebar, setSidebar] = useState(true),
     [tab, setTab] = useState(""),
     [modal, setModal] = useState(null),
+    [staged, setStaged] = useState(null),
     [powerAction, setPowerAction] = useState(''),
     [toast, setToast] = useState(""),
     [warmCli, setWarmCli] = useState(0),
@@ -268,7 +292,7 @@ function App() {
   const dark = prefs.theme === "dark" || (prefs.theme === "system" && system.dark);
   function openDock(kind,url='',cli=''){
    if(kind==='terminal'&&(!terminal||cli||terminal.cwd!==cwd)){setTerminal({cwd,stamp:Date.now()});setLoginTask(cli);}
-   if(kind==='browser'&&url)setBrowserUrl(url);
+   if(kind==='browser'&&url)setBrowserUrl({href:url});
    setTab('');setDock(kind);
   }
   const toastMsg = useCallback((msg) => {
@@ -301,7 +325,9 @@ function App() {
     }
     setHistory((prev) => [entry, ...prev.filter((i) => i.id !== item.id)]);
   };
-  const jobs=useJobs({setCurrent,putCard,toastMsg,setError,notify:prefs.notify,draftId,backend,persist,restoreDraft:(txt,attached)=>{if(txt)updateDraft(text?txt+'\n\n'+text:txt);if(attached?.length)setFiles(prev=>[...attached,...prev].slice(0,12));}});
+  const usageKey = 'modelsUsed:' + backend;
+  const modelStats = () => read(usageKey,{recent:[],counts:{}});
+  const jobs=useJobs({models:info?.models,recordUse:key=>persist(usageKey,noteUse(modelStats(),key)),setCurrent,putCard,toastMsg,setError,notify:prefs.notify,draftId,backend,persist,restoreDraft:(txt,attached)=>{if(txt)updateDraft(text?txt+'\n\n'+text:txt);if(attached?.length)setFiles(prev=>[...attached,...prev].slice(0,12));}});
   const active=jobs.active,busy=!!active,current=active?.snapshot||baseSession,status=active?.status,stream=active?.stream||'',reviews=active?.reviews||{},tools=active?.tools||[],queues=active?.queues||[],forced=active?.forced||null,stop=()=>jobs.stop();
   // Supergoal rounds reuse the normal run path with explicit options; see ui/supergoals.jsx.
   async function runRound(goal, prompt, key, canLaunch) {
@@ -364,6 +390,7 @@ function App() {
   };
   const [clock, setClock] = useState(Date.now());
   const [hibernating, setHibernating] = useState(false);
+  const [manualHibernating, setManualHibernating] = useState(false);
   const manualSleep = useRef(false);
   const lastActivity = useRef(Date.now());
   const activeCount = jobs.all.length;
@@ -397,11 +424,15 @@ function App() {
     };
     const touch = () => {
       manualSleep.current = false;
+      setManualHibernating(false);
       lastActivity.current = Date.now();
       evaluate();
     };
     const onVis = () => {
-      if (!document.hidden) manualSleep.current = false;
+      if (!document.hidden) {
+        manualSleep.current = false;
+        setManualHibernating(false);
+      }
       lastActivity.current = Date.now();
       evaluate();
     };
@@ -423,6 +454,7 @@ function App() {
   const hibernateNow = useCallback(() => {
     if (activeCount > 0) return toastMsg("Finish active tasks before hibernating");
     manualSleep.current = true;
+    setManualHibernating(true);
     setHibernating(true);
     api("hibernate", { unloadLocal: true, closeCli: true })
       .then((r) => {
@@ -441,13 +473,53 @@ function App() {
     return () => clearInterval(t);
   }, [hibernating]);
   const welcome=!busy&&!current.rows.length;
+  const scenery = SCENERY_ORDER.includes(prefs.scene);
+  // Sessions that just finished stay warm for a minute: their glass is still cooling.
+  const runningIds = jobs.all.map((j) => j.session).filter(Boolean);
+  const [cooling, setCooling] = useState({});
+  const wasRunning = useRef([]);
+  useEffect(() => {
+    const ended = wasRunning.current.filter((id) => !runningIds.includes(id));
+    wasRunning.current = runningIds;
+    if (!ended.length) return;
+    const at = Date.now();
+    setCooling((c) => ({ ...c, ...Object.fromEntries(ended.map((id) => [id, at])) }));
+    setTimeout(() => setCooling((c) => Object.fromEntries(Object.entries(c).filter(([, t]) => Date.now() - t < 60000))), 61000);
+  }, [runningIds.join('|')]);
+  // The home screen shows the glass from the latest session in this project.
+  const latest = useMemo(
+    () => history.filter((s) => s.cwd === cwd && !archived.includes(s.id)).sort((a, b) => b.modified - a.modified)[0],
+    [history, cwd, archived],
+  );
+  const latestRunning = !!(latest && runningIds.includes(latest.id));
+  const homeShape = useShape(welcome ? latest?.id : null, latest ? (latestRunning ? Math.floor(latest.modified / 20000) : latest.modified) : 0);
+  const accession = latest ? history.filter((s) => s.cwd === cwd && (s.created || s.modified) <= (latest.created || latest.modified)).length : 1;
+  const currentItem = current.id ? history.find((s) => s.id === current.id) : null;
+  const currentNumber = current.id
+    ? currentItem
+      ? history.filter((s) => s.cwd === currentItem.cwd && (s.created || s.modified) <= (currentItem.created || currentItem.modified)).length
+      : history.filter((s) => s.cwd === (current.cwd || cwd)).length + 1
+    : 0;
+  // The strike plays once per house: again when the whole room changed (0.2.27).
+  const [struck, setStruck] = useState(() => read('struck2', false));
+  const collection = useMemo(() => {
+    const mine = history.filter((s) => s.cwd === cwd).sort((a, b) => (a.created || a.modified) - (b.created || b.modified));
+    return mine.map((s, i) => ({ ...s, number: i + 1 })).reverse();
+  }, [history, cwd]);
+  const [cinema, setCinema] = useState(false);
+  const [pausedScene, setPausedScene] = useState(false);
+  const [sceneFallback, setSceneFallback] = useState(false);
+  const [showDeck, setShowDeck] = useState(false);
+  useEffect(() => {
+    if (!welcome || !scenery || modal || approvals.length) setCinema(false);
+  }, [welcome, scenery, modal, approvals.length]);
   renderBase.cwd = current.cwd || cwd;
   useEffect(() => {
     // Chat links: messages from the renderer pieces that live outside React state.
     const onToast = (e) => toastMsg(String(e.detail));
     const onBrowse = (e) => {
       const url = String(e.detail);
-      openDock("browser", url.startsWith("file:") ? url.replace(/#.*$/, "") + "#" + Date.now().toString(36) : url);
+      openDock('browser', url);
     };
     addEventListener("pi:toast", onToast);
     addEventListener("pi:browse", onBrowse);
@@ -553,7 +625,7 @@ function App() {
     setModal(null);
     try {
       const data = await api("connect", { backend: engine });
-      setInfo(data);
+      setInfo({...data,models:withEfforts(data.models)});
       const target = read("model:" + engine, data.preferred);
       const hasModel = (key) => data.models.some((m) => m.key === key);
       // Never redirect a saved local-only selection to a hosted provider.
@@ -583,7 +655,7 @@ function App() {
     persist("model:" + backend, key);
   }
   function onModels(list, provider) {
-    setInfo((prev) => ({ ...prev, models: list }));
+    setInfo((prev) => ({ ...prev, models: withEfforts(list) }));
     const choices = list.filter((m) => m.provider === provider);
     if (!choices.length) {
       toastMsg("No models found for that provider. Check your Pi configuration.");
@@ -634,8 +706,12 @@ function App() {
       setSystem(sys);
       connect(sys.windows ? backend : "native");
     });
+    const checkUpdate = () => api("stagedUpdate").then(setStaged).catch(() => {});
+    checkUpdate();
+    const updateTimer = setInterval(checkUpdate, 10 * 60e3);
     return () => {
       off();
+      clearInterval(updateTimer);
       window.removeEventListener("storagefull", storageFull);
     };
   }, []);
@@ -645,18 +721,44 @@ function App() {
     }
   }, [prefs.drafts]);
   useEffect(() => {
-    document.documentElement.dataset.theme=dark?'dark':'light';
-    document.documentElement.dataset.palette=prefs.palette||'aurora';
-    document.documentElement.style.setProperty('--ui',prefs.font||'Manrope');
+    const root = document.documentElement;
+    root.dataset.theme = dark ? 'dark' : 'light';
+    root.dataset.scene = prefs.scene || 'studio';
+    root.dataset.palette = prefs.palette || 'aurora';
+    root.dataset.accent = prefs.accent || 'ember';
+    root.dataset.density = prefs.density || 'balanced';
+    root.dataset.msgStyle = prefs.msgStyle || 'editorial';
+    root.dataset.radius = prefs.radius || 'subtle';
+    root.dataset.chatWidth = prefs.wideChat ? 'full' : (prefs.chatWidth || 'standard');
+    root.dataset.colorAccents = prefs.colorAccents === false ? 'off' : 'on';
+    root.dataset.showMeta = prefs.showMeta === false ? 'off' : 'on';
+    const fontMap = {
+      Inter: 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif',
+      Manrope: 'Manrope, Inter, system-ui, sans-serif',
+      'Space Grotesk': '"Space Grotesk", Inter, system-ui, sans-serif',
+      'Source Serif 4': '"Source Serif 4", Georgia, serif',
+      Newsreader: 'Newsreader, Georgia, serif',
+      Mono: 'Mono, "JetBrains Mono", ui-monospace, monospace',
+    };
+    const chosenFont = fontMap[prefs.font] || fontMap.Inter;
+    root.style.setProperty('--serif', chosenFont);
+    root.style.setProperty('--chat-size', `${Math.max(12, Math.min(20, Number(prefs.fontSize) || 15))}px`);
+    root.style.setProperty('--bg-blur', `${Math.max(0, Math.min(24, Number(prefs.bgBlur) || 0))}px`);
+    root.style.removeProperty('--ui');
+    try {
+      const sand = `url(${sandURL(dark, window.devicePixelRatio)})`;
+      root.style.setProperty('--sand', sand);
+      root.style.setProperty('--sand-plate', sand + ' 0 0 / 160px');
+    } catch {}
     api("theme", { dark: !!dark });
-  }, [dark,prefs.font,prefs.palette]);
+  }, [dark, prefs.scene, prefs.font, prefs.palette, prefs.accent, prefs.fontSize, prefs.density, prefs.msgStyle, prefs.radius, prefs.chatWidth, prefs.wideChat, prefs.colorAccents, prefs.showMeta, prefs.bgBlur]);
   useEffect(() => {
     api("zoom", { value: prefs.zoom });
   }, [prefs.zoom]);
   useLayoutEffect(() => {
     const s = scroll.current;
-    if (follow.current && s) s.scrollTop = s.scrollHeight;
-  }, [current, stream, busy, tools, status, tab, prefs.wideChat]);
+    if (prefs.autoScroll !== false && follow.current && s) s.scrollTop = s.scrollHeight;
+  }, [current, stream, busy, tools, status, tab, prefs.wideChat, prefs.autoScroll]);
   useLayoutEffect(() => {
     const view = scroll.current;
     if (!view) return;
@@ -678,24 +780,67 @@ function App() {
     resetView(empty, where);
     setShowArchived(false);
   };
+  const sessionCache = useRef(new Map());
+  const prefetching = useRef(new Set());
+  const cachePut = (key, data) => {
+    const m = sessionCache.current;
+    m.delete(key);
+    m.set(key, data);
+    if (m.size > 32) m.delete(m.keys().next().value);
+  };
+  const applyLoaded = (loaded) => {
+    resetView(loaded, loaded.cwd);
+    if (info.models.some((m) => m.key === loaded.model)) setSelected(loaded.model);
+    else if (loaded.model) {
+      setSelected("");
+      toastMsg("Previous model unavailable. Choose a model before sending.");
+    }
+    setLevel(prefs.level === 'auto' ? 'auto' : loaded.level || prefs.level);
+  };
+  const prefetch = (item) => {
+    if (!item?.id || jobs.lookup(item.id)) return;
+    const key = `${item.id}@${item.modified || 0}`;
+    if (sessionCache.current.has(key) || prefetching.current.has(key)) return;
+    prefetching.current.add(key);
+    api("load", { id: item.id, limit: 80 })
+      .then((loaded) => cachePut(key, loaded))
+      .catch(() => {})
+      .finally(() => prefetching.current.delete(key));
+  };
   async function open(item) {
     const token=++requestId.current;
     const live=jobs.lookup(item.id);
     if(live){resetView(live.snapshot,live.opts.cwd);jobs.focus(live);setMode(live.opts.mode);setSelected(live.nextModel||live.opts.model);setLevel(live.opts.adaptive?'auto':live.opts.level);setTeam(live.opts.supervisor || (live.opts.orchestration ? 'orchestrate' : ''));return;}
+    const key = `${item.id}@${item.modified || 0}`;
+    const cached = sessionCache.current.get(key);
+    if (cached) {
+      applyLoaded(cached);
+      return;
+    }
     try {
-      const loaded = await api("load", { id: item.id });
+      const loaded = await api("load", { id: item.id, limit: 80 });
+      cachePut(key, loaded);
       if(token!==requestId.current)return;
-      resetView(loaded, loaded.cwd);
-      if (info.models.some((m) => m.key === loaded.model)) setSelected(loaded.model);
-      else if (loaded.model) {
-        setSelected("");
-        toastMsg("Previous model unavailable. Choose a model before sending.");
-      }
-      setLevel(prefs.level === 'auto' ? 'auto' : loaded.level || prefs.level);
+      applyLoaded(loaded);
     } catch (e) {
       fail(e);
     }
   }
+  const loadMore = async () => {
+    if (!current.id || !current.truncated) return;
+    const id = current.id;
+    try {
+      const full = await api("load", { id });
+      const item = history.find((h) => h.id === id);
+      if (item) cachePut(`${id}@${item.modified || 0}`, full);
+      setCurrent((c) => (c.id === id ? { ...full, truncated: false, totalRows: full.rows.length } : c));
+    } catch (e) {
+      fail(e);
+    }
+  };
+  useEffect(() => {
+    if (find !== null && current.truncated) loadMore();
+  }, [find !== null, current.id, current.truncated]);
   async function fork(entry) {
     if (!current.id || busy) return;
     try {
@@ -1002,13 +1147,22 @@ function App() {
     return () => window.removeEventListener("keydown", key);
   });
   const runningModel = info?.models.find(m => m.key === active?.opts.model) || model;
-  // Let local inference use the shared GPU instead of redrawing two WebGL layers.
-  const reduceForLocal = prefs.reduce || jobs.all.some(j => j.opts?.model?.startsWith('swift/'));
+  // Release 100% of the shared GPU while any local model, supervisor, or team worker runs.
+  const reduceForLocal = prefs.reduce || hasLocalGpuJob(jobs.all);
+  const liveBg = prefs.live !== false;
+  const scenerySleep = liveBg ? manualHibernating : hibernating;
+  useEffect(() => {
+    window.desktop?.call("liveBackground", { on: liveBg && !scenerySleep && !reduceForLocal }).catch(() => {});
+  }, [liveBg, scenerySleep, reduceForLocal]);
   const usage = contextUsage(current, runningModel, busy);
-  const totals = current.rows.reduce(
-    (s,r)=>({calls:s.calls+Number(!!r.inference),omitted:s.omitted+(r.inference?.omitted||0),reasoning:s.reasoning+(r.inference?.reasoning||0),tokens:s.tokens+(r.tokens||0),cost:s.cost+(r.cost||0),input:s.input+(r.meter?.input||0),hit:s.hit+(r.meter?.cacheRead||0),write:s.write+(r.meter?.cacheWrite||0),output:s.output+(r.meter?.output||0)}),
-    {calls:0,omitted:0,reasoning:0,tokens:0,cost:0,input:0,hit:0,write:0,output:0},
-  );
+  useEffect(() => {
+    document.documentElement.dataset.scene = prefs.scene || 'studio';
+    document.documentElement.dataset.still = String(!!prefs.reduce);
+  }, [prefs.scene, prefs.reduce]);
+  useEffect(() => {
+    api('backgroundMode', {enabled: !!prefs.backgroundMode}).catch(() => {});
+  }, [prefs.backgroundMode]);
+  const totals = useMemo(() => usageTotals(current.rows), [current.rows]);
   const scrolled = (e) => {
     const el = e.currentTarget;
     follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 75;
@@ -1022,8 +1176,10 @@ function App() {
   function sessionRow(item) {
     return (
       <div key={item.id} className={"session " + (current.id === item.id ? "selected" : "")}>
-        <button onClick={() => open(item)} title={item.title + "\n" + item.cwd}>
-          <i className={"vdot " + vendor(item.provider)} />
+        <button onClick={() => open(item)} onPointerEnter={() => prefetch(item)} title={item.title + "\n" + item.cwd}>
+          {(jobs.lookup(item.id) || cooling[item.id]) && (
+            <span className="sessionDot" data-state={jobs.lookup(item.id) ? "running" : "cooling"} aria-hidden="true" />
+          )}
           <span className="ellipsis">{item.title}</span>
           {item.stalled ? (
             <small className="stall">{item.stalled.error ? "stopped" : "waiting"}</small>
@@ -1093,7 +1249,6 @@ function App() {
               id: s.id,
               label: s.title,
               sub: s.cwd,
-              icon: MessageSquare,
               hint: relative(s.modified),
               action: () => open(s),
             })),
@@ -1104,7 +1259,7 @@ function App() {
         return pick('Supervisor · choose a stronger model', [
           ...(supervisor ? [{ label: 'Turn off Supervisor', icon: Brain, action: () => setTeam('') }] : []),
           ...info.models.filter(m => m.key !== selected).map(m => ({
-            id: m.key, label: pretty(m), icon: m.cli ? Sparkles : Brain,
+            id: m.key, label: m.variants ? `${pretty(m)} · ${m.id.split('-').at(-1)}` : pretty(m), icon: m.cli ? Sparkles : Brain,
             sub: m.cli
               ? `${m.provider === 'claude-code' ? 'Claude plan via Claude Code' : 'Google AI plan via Antigravity'} · receives chat, notes & tool output on request`
               : `${m.provider} · receives chat, notes & tool output on request`,
@@ -1118,22 +1273,18 @@ function App() {
         return pick(
           modal.type === 'vision' ? 'Choose a vision model' : 'Choose model',
           [
-            {
-              label: "Connect a model",
-              sub: "ChatGPT, API key or local server",
-              icon: Plus,
-              action: () => show("settings"),
-            },
-            ...info.models.filter(m => modal.type !== 'vision' || m.vision).map((m) => ({
+            ...rankedModels(info.models.filter(m => modal.type !== 'vision' || m.vision), selected, modelStats()).map(({m,section}) => ({
+              section,
               id: m.key,
               label: pretty(m),
               sub: m.cli
                 ? `${m.provider === "claude-code" ? "Claude plan via Claude Code" : "Google AI plan via Antigravity"} · ${number(m.window)} context · continues any session`
                 : `${m.provider} · ${number(m.window)} context${m.vision ? " · vision" : ""}`,
-              keywords: m.id + " " + m.provider + (m.cli ? " subscription claude gemini" : ""),
+              keywords: [m.id,m.provider,...Object.values(m.variants || {}),m.cli ? 'subscription' : ''].join(' '),
               icon: m.cli ? Sparkles : Cpu,
               action: () => selectModel(m.key),
             })),
+            { label:'Connect a model', sub:'ChatGPT, API key or local server', icon:Plus, action:()=>show('settings'), section:'Connections' },
           ],
           "Search models and providers…",
           selected,
@@ -1158,7 +1309,7 @@ function App() {
         return pick(
           "Reasoning effort",
           ['auto', ...model.levels].map((v) => ({
-            label: v === 'auto' ? 'Auto · adapt to task and recent failures' : model.id === 'qwen4-gufo' && v === 'minimal' ? 'Minimal · Low thinking, greedy decoding' : v[0].toUpperCase() + v.slice(1),
+            label: v === 'auto' ? (model.cli ? 'Auto · choose once per turn' : 'Auto · adapt to task and recent failures') : model.id === 'qwen4-gufo' && v === 'minimal' ? 'Minimal · Low thinking, greedy decoding' : v[0].toUpperCase() + v.slice(1),
             icon: Brain,
             id: v,
             action: () => {
@@ -1313,7 +1464,7 @@ function App() {
             chooseFolder={(p) => chooseFolder(p).catch(fail)}
             refreshModels={async () => {
               const list = await api("models");
-              setInfo((prev) => ({ ...prev, models: list }));
+              setInfo((prev) => ({ ...prev, models: withEfforts(list) }));
               toastMsg(list.length + " models available");
             }}
           />
@@ -1349,7 +1500,7 @@ function App() {
     return (
       <main className="splash">
         <div className="drag" />
-        <Light reduce={prefs.reduce} dark={dark} live={prefs.live} />
+        <div className="signature"><Mark/><b>UAD</b></div>
         {connection === "starting" ? (
           <div className="busy">Opening {backend === "wsl" ? "WSL" : "local"} workspace…</div>
         ) : (
@@ -1374,25 +1525,27 @@ function App() {
       className={
         "app " + (prefs.serif ? "serif " : "") + (prefs.reduce ? "reduce " : "") + (tab ? "withPanel" : "")
       }
+      data-local-gpu={reduceForLocal && !prefs.reduce ? "1" : undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
         if (!modal && e.dataTransfer?.files?.length) attach([...e.dataTransfer.files]);
       }}
     >
-      <Light
-        busy={jobs.all.length > 0}
-        reduce={reduceForLocal}
-        dark={dark}
-        flash={flash}
-        live={prefs.live}
-        hibernating={hibernating}
-        source={vendorOf(info.models.find((m) => m.key === active?.opts.model) || model) || "none"}
-      />
+      {!struck && !scenery && <Strike onDone={() => { persist('struck2', true); setStruck(true); }} />}
+      {scenery ? <>
+        <Landscape scene={prefs.scene} quality={prefs.quality} still={prefs.reduce}
+          sleeping={scenerySleep} live={liveBg} welcome={welcome} cinema={cinema}
+          dark={dark} chatOpacity={prefs.chatOpacity ?? 86} speed={prefs.animSpeed ?? 1}
+          local={reduceForLocal && !prefs.reduce} paused={pausedScene} onFallback={setSceneFallback}/>
+      </> : <div className="ground"/>}
       {sidebar && (
         <nav className="sidebar" data-glass="58">
           <header className="drag">
-            <span className="etched ellipsis">{baseName(cwd)}</span>
+            <span className="wordmark"><Mark/>UAD</span>
+            {staged && <button className="secondary updateNow" title={"Close UAD, install " + staged.version + " and reopen it. Your sessions are kept."}
+              onClick={() => api('updateNow').catch(e => toastMsg(e.message))}>
+              Update {staged.version}</button>}
             <IconButton label="Hide sidebar · Ctrl+B" onClick={() => setSidebar(false)}>
               <PanelLeft />
             </IconButton>
@@ -1493,7 +1646,9 @@ function App() {
             <ChevronDown />
           </button>
           <span className="divider">/</span>
-          <span className="ellipsis title">{current.title}</span>
+          <span className="title">
+            <span className="ellipsis">{current.title}</span>
+          </span>
           {current.id && (
             <IconButton label="Session options" disabled={busy} onClick={() => show("session")}>
               <Ellipsis />
@@ -1560,7 +1715,8 @@ function App() {
           </IconButton>
         </header>
         <div className="surface">
-          <div className={'work ' + (welcome ? 'welcome' : prefs.wideChat ? 'talk wideChat' : 'talk')}>
+          <div className={'work ' + (welcome ? 'welcome' : prefs.wideChat ? 'talk wideChat' : 'talk')}
+            style={scenery ? {'--reading':`${prefs.chatOpacity ?? 86}%`} : undefined}>
             {find !== null && (
               <div className="find row">
                 <Search />
@@ -1575,28 +1731,34 @@ function App() {
                 </IconButton>
               </div>
             )}
-            {welcome ? (
-              <div className="intro">
-                <Filament dark={dark} still={reduceForLocal} live={prefs.live} hibernating={hibernating} workers={orchestration?project.agents.length:0}/>
-                <p className="whisper">
-                  {history.some((s) => s.stalled && !archived.includes(s.id))
-                    ? "Where were we?"
-                    : "What should we make next?"}
-                </p>
-                <div className="meta">
-                  {baseName(cwd)} · {model ? pretty(model).replace(/ · .*/, "") : "no model"} ·{" "}
-                  {prefs.ask ? "approvals on" : "full access"}
-                  {orchestration ? " · orchestrating" : supervisor ? ` · supervisor: ${pretty(supervisor)}` : ""}
+            {welcome && !scenery ? (
+              <figure className="intro plate">
+                <Placard project={baseName(cwd)} sessions={collection} />
+                <Label shape={homeShape} number={accession} title={latest?.title} project={baseName(cwd)} />
+              </figure>
+            ) : welcome ? (
+              <div className="intro overlook">
+                <SceneControls sleeping={scenerySleep} {...{prefs,change,cinema,setCinema}} fallback={sceneFallback}
+                  paused={pausedScene} setPaused={setPausedScene}/>
+                <div className="caption">
+                  <Placard project={baseName(cwd)} sessions={collection} />
+                  <Label shape={homeShape} number={accession} title={latest?.title} project={baseName(cwd)} />
                 </div>
               </div>
             ) : (
               <div ref={scroll} className="scroll" onScroll={scrolled}>
                 <div className="thread">
+                  {current.id && current.rows.length > 0 && (
+                    <Folio rows={current.rows} id={current.id} cwd={current.cwd || cwd} number={currentNumber} title={current.title} project={baseName(current.cwd || cwd)} />
+                  )}
                   <Transcript
                     key={current.id || "new"}
                     rows={current.rows}
+                    totalRows={current.totalRows}
+                    onLoadMore={current.truncated ? loadMore : undefined}
                     {...{ stream, busy, fork, find, status, tools }}
                     recalled={current.recalled?.length || 0}
+                    compactTools={prefs.compactTools !== false}
                     live={info.models.find((m) => m.key === active?.opts.model)}
                     after={continueBar}
                     note={(v) => editNote(undefined, v)}
@@ -1767,9 +1929,13 @@ function App() {
                       );
                       return;
                     }
-                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    const sendOnEnter = prefs.enterToSend !== false;
+                    const wantSend = sendOnEnter
+                      ? (e.key === "Enter" && !e.shiftKey)
+                      : (e.key === "Enter" && (e.ctrlKey || e.metaKey));
+                    if (wantSend && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      if (busy && (e.ctrlKey || e.metaKey)) send({ force: true });
+                      if (busy && (e.ctrlKey || e.metaKey) && sendOnEnter) send({ force: true });
                       else if (slash.length) chooseShortcut(slash[slashIndex] || slash[0]);
                       else send();
                     }
@@ -1836,7 +2002,7 @@ function App() {
                   {model?.reasoning && (
                     <button
                       className="level capitalize"
-                      title={activeLevel === 'auto' ? 'Adaptive reasoning · '+effortFor(model, level, text, current.rows, files.length)+' for this draft' : 'Reasoning effort: '+activeLevel}
+                      title={activeLevel === 'auto' ? (model.cli ? 'Auto once per turn · ' : 'Adaptive reasoning · ')+effortFor(model, level, text, current.rows, files.length)+' for this draft' : 'Reasoning effort: '+activeLevel}
                       onClick={() => show("level")}
                     >
                       <Brain />
@@ -1892,12 +2058,17 @@ function App() {
                       )}
                     </div>
                   )}
-                  <Deck
+                  {scenery && <button className="deckToggle" aria-expanded={showDeck} onClick={e => {
+                    const work=e.currentTarget.closest('.work');
+                    setShowDeck(!showDeck);
+                    requestAnimationFrame(() => work.scrollTo({top:showDeck?0:work.scrollHeight,behavior:prefs.reduce?'instant':'smooth'}));
+                  }}><Blocks/> {showDeck ? 'Hide shortcuts' : 'Sessions, models & tools'}</button>}
+                  {scenery && showDeck && <Deck
                     {...{ info, history, archived, selected, selectModel, open }}
                     resume={continueSession} choose={()=>show('models')} start={i=>compose(presets[i].text,presets[i].mode)}
                     memories={memCount}
                     tools={instruments}
-                  />
+                  />}
                 </>
               ) : (
                 null
@@ -1919,6 +2090,7 @@ function App() {
           </div>
           {tab && (
             <Inspector
+              taskContext={{backend, cwd:current.cwd||cwd, id:current.id, model:runningModel?.key, level, mode, supergoals}}
               {...{ tab, project, update, cwd, info, model, mode, busy, reviews, compose, totals, editNote }}
               rows={current.rows} model={runningModel} usage={usage} recalled={current.recalled||[]} chooseFolder={p=>chooseFolder(p).catch(fail)} orchestration={orchestration} setOrchestration={setOrchestration} steps={active?.steps||[]}
               show={setTab}

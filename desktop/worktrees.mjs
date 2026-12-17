@@ -197,9 +197,9 @@ export function implementationTool(enabled,cwd,confirm,status,lean=false,localRu
    const hasFiles=!!(files && !files.startsWith('Status unavailable:'));
    const state=failed?(LIMITED.test(report)?'limited':hasFiles?'partial':'failed'):hasFiles?'changed':'no changes';status({...meta,status:state});
    let diffInfo={};
-   if(j.branch && hasFiles){diffInfo=await collectDiff(j.path, lean?4500:8000);}
+   if(j.branch && hasFiles){diffInfo=await collectDiff(j.path, lean?3500:8000);}
    else if(j.branch && !hasFiles && root){await pruneWorktree(root,j.path,j.branch);diffInfo={cleaned:true};}
-   return {...meta,status:state,files:files.slice(0,5000),...(diffInfo.stat?{stat:diffInfo.stat}:{}),...(diffInfo.diff?{diff:diffInfo.diff,truncated:diffInfo.truncated||undefined}:{}),...(diffInfo.cleaned?{cleaned:true}:{}),report:report.slice(0,lean?6000:14000)};
+   return {...meta,status:state,files:files.slice(0,lean?40:200),...(files.length>(lean?40:200)?{moreFiles:files.length-(lean?40:200)}:{}),...(diffInfo.stat?{stat:diffInfo.stat}:{}),...(diffInfo.diff?{diff:diffInfo.diff,truncated:diffInfo.truncated||undefined}:{}),...(diffInfo.cleaned?{cleaned:true}:{}),report:report.slice(0,lean?2500:14000)};
   }));
   const visible=lean?reports.map(({id,...r})=>r):reports;
   return {content:[{type:'text',text:JSON.stringify({base,merged:false,inPlace:!root,note:note||undefined,reports:visible},null,lean?0:2)}],details:{reports}};

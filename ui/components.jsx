@@ -7,7 +7,6 @@ import {
   Check,
   Copy,
   GitFork,
-  Terminal,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,9 +14,6 @@ import {
   ZoomOut,
   BookOpen,
   ArrowUpRight,
-  FilePenLine,
-  FileSearch,
-  Users,
   LoaderCircle,
   Clock,
   CornerDownLeft,
@@ -25,6 +21,7 @@ import {
   FolderOpen,
   Globe,
 } from "lucide-react";
+import './github-links.css';
 export const api = window.desktop.call;
 export const baseName = (p) => p?.split(/[\\/]/).filter(Boolean).at(-1) || p;
 export const pretty = (m) =>
@@ -54,6 +51,39 @@ const toolKind = (name = "", failed) =>
           : /web|browser|fetch|search_web|url|google/i.test(name)
             ? "web"
             : "read";
+function GalleryImage({ item, zoomed, setZoomed, step }) {
+  const drag = useRef(null);
+  const pan = useRef({ x:0, y:0 });
+  useEffect(() => { if (!zoomed) pan.current = { x:0, y:0 }; }, [zoomed]);
+  return <img src={item.src} alt={item.alt} draggable={false} className={zoomed?'zoomed':''}
+    style={{transform:zoomed?'scale(2)':'none'}}
+    onWheel={e=>{if(!e.ctrlKey && e.deltaY) setZoomed(e.deltaY<0)}}
+    onPointerDown={e=>{
+      if(!e.isPrimary || e.button!==0)return;
+      drag.current={x:e.clientX,y:e.clientY,origin:pan.current};
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }}
+    onPointerMove={e=>{
+      const d=drag.current;
+      if(!d || !zoomed || !e.isPrimary)return;
+      const img=e.currentTarget;
+      const clamp=(n,limit)=>Math.max(-limit,Math.min(limit,n));
+      const x=clamp(d.origin.x+e.clientX-d.x,img.offsetWidth/2);
+      const y=clamp(d.origin.y+e.clientY-d.y,img.offsetHeight/2);
+      pan.current={x,y};
+      img.style.transform=`translate(${x}px,${y}px) scale(2)`;
+    }}
+    onPointerCancel={()=>{drag.current=null}}
+    onPointerUp={e=>{
+      const d=drag.current;
+      if(!d || !e.isPrimary)return;
+      drag.current=null;
+      const dx=e.clientX-d.x, dy=e.clientY-d.y;
+      if(Math.hypot(dx,dy)<6)setZoomed(!zoomed);
+      else if(!zoomed && Math.abs(dx)>48 && Math.abs(dx)>Math.abs(dy))step(dx<0?1:-1);
+    }} />;
+}
+
 export function Preview({ src, alt = '', localTarget = '', ...props }) {
   const [gallery, setGallery] = useState(null);
   const [idx, setIdx] = useState(0);
@@ -98,6 +128,15 @@ export function Preview({ src, alt = '', localTarget = '', ...props }) {
     return () => removeEventListener("keydown", onKey);
   }, [gallery]);
 
+  useEffect(() => {
+    if (!gallery) return;
+    dialog.current?.querySelector('.galThumb.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    if (gallery.length > 1) for (const delta of [-1,1]) {
+      const img = new Image();
+      img.src = gallery[(idx + delta + gallery.length) % gallery.length].src;
+      img.decode().catch(()=>{});
+    }
+  }, [gallery,idx]);
   const current = gallery?.[idx];
   const step = (delta) => {
     if (!gallery || gallery.length < 2) return;
@@ -149,7 +188,7 @@ export function Preview({ src, alt = '', localTarget = '', ...props }) {
                 <FolderOpen size={15} />
               </button>
             )}
-            <button type="button" className="galBtn" title={zoomed ? "Fit to screen" : "Zoom 100%"} onClick={() => setZoomed((z) => !z)}>
+            <button type="button" className="galBtn" title={zoomed ? "Fit to screen" : "Zoom 2×"} onClick={() => setZoomed((z) => !z)}>
               {zoomed ? <ZoomOut size={15} /> : <ZoomIn size={15} />}
             </button>
             <button type="button" className="galBtn" aria-label="Close image" onClick={() => dialog.current.close()}>
@@ -162,12 +201,7 @@ export function Preview({ src, alt = '', localTarget = '', ...props }) {
                 <ChevronLeft size={22} />
               </button>
             )}
-            <img
-              src={current.src}
-              alt={current.alt}
-              className={zoomed ? "zoomed" : ""}
-              onClick={() => setZoomed((z) => !z)}
-            />
+            <GalleryImage key={idx} item={current} {...{zoomed,setZoomed,step}} />
             {gallery.length > 1 && (
               <button type="button" className="galNav next" aria-label="Next image" onClick={() => step(1)}>
                 <ChevronRight size={22} />
@@ -383,20 +417,22 @@ export const Landscape = memo(function Landscape() {
 // Where relative paths in replies point: the open session's project folder (set by the app).
 export const renderBase = { cwd: "" };
 const EXT =
-  "md|markdown|txt|log|json|jsonl|csv|tsv|ya?ml|toml|ini|cfg|conf|xml|html?|css|scss|jsx?|tsx?|mjs|cjs|py|ipynb|sh|ps1|bat|cmd|c|cc|cpp|cxx|h|hpp|rs|go|java|kt|cs|lua|gd|tscn|tres|rb|php|sql|db|sqlite|tex|bib|pdf|docx?|xlsx?|pptx?|odt|ods|png|jpe?g|gif|webp|bmp|svg|avif|ico|mp4|mkv|mov|webm|wav|mp3|flac|zip|7z|tar|gz|stl|step|stp|iges?|obj|ply|3mf|fbx|glb|gltf|blend|fcstd|dxf|dwg|gcode|inp|frd|dat|vtk|vtu|vtp|foam|msh|geo|npz|npy|h5|hdf5|mat|m|ino|kicad_pcb|kicad_sch|sch|brd|parquet|feather|pkl|pt|onnx|safetensors|exe|msi";
+  "md|markdown|txt|log|json|jsonl|csv|tsv|ya?ml|toml|ini|cfg|conf|xml|html?|css|scss|jsx?|tsx?|mjs|cjs|py|ipynb|sh|ps1|bat|cmd|c|cc|cpp|cxx|h|hpp|rs|go|java|kt|cs|lua|gd|tscn|tres|rb|php|sql|db|sqlite|tex|bib|pdf|docx?|xlsx?|pptx?|odt|ods|png|jpe?g|gif|webp|bmp|svg|avif|ico|mp4|mkv|mov|webm|wav|mp3|flac|zip|7z|tar|gz|stl|step|stp|iges?|obj|ply|3mf|fbx|glb|gltf|blend|fcstd|dxf|dwg|gcode|inp|frd|dat|vtk|vtu|vtp|foam|msh|geo|npz|npy|h5|hdf5|mat|m|ino|kicad_pcb|kicad_sch|sch|brd|parquet|feather|pkl|pt|onnx|safetensors|gguf|exe|msi";
 const ABS_PATH =
-  /^(?:file:\/\/\S+|[A-Za-z]:[\\/][^\n]*|\\\\[^\\\s]+\\[^\n]+|\/(?:mnt|home|tmp|usr|opt|srv|var|etc|root|data|workspace|media)\/[^\n]+|~\/[^\n]+)$/;
+  /^(?:file:\/\/[^\n]+|[A-Za-z]:[\\/][^\n]*|\\\\[^\\\s]+\\[^\n]+|\/(?:mnt|home|tmp|usr|opt|srv|var|etc|root|data|workspace|media)\/[^\n]+|~\/[^\n]+)$/;
 const REL_PATH = new RegExp(
-  String.raw`^(?:\.{1,2}[\\/])?[\w@()+-][\w .@()+-]*(?:[\\/][\w .@()+-]+)*(?:[\\/]|\.(?:` + EXT + String.raw`))(?::\d+(?::\d+)?)?$`,
-  "i",
+  String.raw`^(?:\.{1,2}[\\/])?[\p{L}\p{N}_@()+-][\p{L}\p{M}\p{N}_ .@()#+%'-]*(?:[\\/][\p{L}\p{M}\p{N}_ .@()#+%'-]+)*(?:[\\/]|\.(?:` + EXT + String.raw`))(?::\d+(?::\d+)?)?$`,
+  "iu",
 );
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i;
 const LOCAL_WEB = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
 export const looksLikePath = (s) =>
   typeof s === "string" && s.length < 400 && !/^https?:/i.test(s) && (ABS_PATH.test(s) || REL_PATH.test(s));
 const decoded = (s) => {
+  // The main process converts file URLs to native paths. Do not decode them twice.
+  if (/^file:\/\//i.test(s)) return s;
   try {
-    return decodeURI(s);
+    return decodeURIComponent(s);
   } catch {
     return s;
   }
@@ -416,6 +452,21 @@ export async function openLocal(target, how = "open") {
     toast(String(e?.message || e).replace(/^Error invoking remote method .*?: Error: /, ""));
   }
 }
+// A settling transcript can move under a stationary pointer between down and
+// up. Capture only primary mouse clicks, releasing on a drag for selection.
+function holdLink(e) {
+  if (e.button !== 0 || e.pointerType !== 'mouse') return;
+  const el = e.currentTarget;
+  const {clientX:x,clientY:y,pointerId:id} = e;
+  const move = event => {
+    if (event.pointerId === id && Math.hypot(event.clientX-x,event.clientY-y)>6) {
+      if (el.hasPointerCapture(id)) el.releasePointerCapture(id);
+    }
+  };
+  el.addEventListener('lostpointercapture',()=>el.removeEventListener('pointermove',move),{once:true});
+  el.addEventListener('pointermove',move);
+  el.setPointerCapture(id);
+}
 function LocalLink({ target, children }) {
   const go = (how) => (e) => {
     e.preventDefault();
@@ -424,7 +475,7 @@ function LocalLink({ target, children }) {
   };
   return (
     <span className="pathLink">
-      <a href="#" title={target} onClick={go("open")}>
+      <a href="#" title={target} onPointerDown={holdLink} onClick={go("open")}>
         {children}
       </a>
       <button type="button" className="reveal" title="Show in folder" aria-label="Show in folder" onClick={go("reveal")}>
@@ -433,18 +484,46 @@ function LocalLink({ target, children }) {
     </span>
   );
 }
+function githubLabel(href) {
+  if (!/^https:\/\/(?:www\.)?github\.com\//i.test(href)) return null;
+  try {
+    const url = new URL(href);
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 2) return null;
+    return parts.join('/') + url.search + url.hash;
+  } catch { return null; }
+}
+
+// User messages remain plain text: only link GitHub destinations, not arbitrary Markdown or HTML.
+export function UserText({ text }) {
+  if (!text || !/github\.com/i.test(text)) return text;
+  const out = [];
+  const links = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[([^\]\n]{1,300})\]\((https:\/\/(?:www\.)?github\.com\/[^\s<>"'`\])]+)\)|(?<![\w/:=])https:\/\/(?:www\.)?github\.com\/[^\s<>"'`\])]+/gi;
+  let start = 0;
+  for (const m of text.matchAll(links)) {
+    if (m[0].startsWith('`')) continue;
+    const href = m[2] || m[0].replace(/[.,;:!?]+$/, '');
+    if (!githubLabel(href)) continue;
+    out.push(text.slice(start, m.index), <WebLink key={m.index} href={href}>{m[1] || href}</WebLink>);
+    start = m.index + (m[2] ? m[0].length : href.length);
+  }
+  return <>{out}{text.slice(start)}</>;
+}
 function WebLink({ href, children }) {
+  const label = githubLabel(href);
   return (
-    <span className="webLink">
+    <span className={label ? 'webLink githubLink' : 'webLink'}>
       <a
         href={href}
         title={href}
+        onPointerDown={holdLink}
         onClick={(e) => {
           e.preventDefault();
           api("link", { url: href }).catch((err) => toast(err.message));
         }}
       >
-        {children}
+        {label && <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38l-.01-1.49c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.71 1.23 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82A7.7 7.7 0 0 1 8 3.73c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49l-.01 2.32c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>}
+        {label && children === href ? label : children}
         <ArrowUpRight size={12} />
       </a>
       <button
@@ -469,6 +548,7 @@ const mdComponents = {
         <a
           href={href}
           title="Open in the Workspace browser"
+          onPointerDown={holdLink}
           onClick={(e) => {
             e.preventDefault();
             browse(href);
@@ -553,39 +633,44 @@ export function Diff({ text }) {
 }
 function Tool({ call, result, running }) {
   const name = call?.name || result?.name;
-  const Icon = /consult|implement|agent|task/i.test(name || "")
-    ? Users
-    : /write|edit|replace|patch|create/i.test(name || "")
-      ? FilePenLine
-      : /bash|shell|command|powershell|terminal/i.test(name || "")
-        ? Terminal
-        : FileSearch;
+  const kind = toolKind(name, result?.failed);
   let hint = "";
   try {
     const a = JSON.parse(call.args);
-    hint = a.path || a.file_path || a.Path || a.AbsolutePath || a.command || a.CommandLine || a.url || a.query || a.agent || a.pattern || a.description;
+    hint = a.path || a.file_path || a.Path || a.AbsolutePath || a.command || a.CommandLine || a.url || a.query || a.agent || a.pattern || a.description || "";
   } catch {}
   return (
-    <details className={"tool" + (running ? " running" : "")} data-kind={toolKind(name, result?.failed)}>
+    <details className={"tool" + (running ? " running" : "")} data-kind={kind} data-calls={name + (result?.failed ? "!" : "")}>
       <summary>
-        <Icon />
+        <ChevronDown className="toolChevron" aria-hidden="true" />
+        <i className="toolDot" aria-hidden="true" />
         <strong>{name}</strong>
-        <span className="ellipsis">{hint}</span>
-        {running ? (
-          <LoaderCircle className="spin" />
-        ) : result?.failed ? (
-          <X className="error" />
-        ) : result ? (
-          <Check className="success" />
-        ) : (
-          <Clock />
-        )}
-        <ChevronDown />
+        {hint && <span className="toolHint ellipsis" title={String(hint)}>{String(hint)}</span>}
+        <span className="toolStatus">
+          {running ? (
+            <LoaderCircle className="spin" />
+          ) : result?.failed ? (
+            <X className="error" />
+          ) : result ? (
+            <Check className="success" />
+          ) : (
+            <Clock />
+          )}
+        </span>
       </summary>
-      <div>
-        {call?.args && <pre>{call.args}</pre>}
-        {result?.body &&
-          (name === "edit" ? <Diff text={result.body} /> : <pre className="output">{result.body}</pre>)}
+      <div className="toolDrawer">
+        {call?.args && (
+          <div className="toolSection">
+            <span className="toolSectionLabel">Arguments</span>
+            <pre>{call.args}</pre>
+          </div>
+        )}
+        {result?.body && (
+          <div className="toolSection">
+            <span className="toolSectionLabel">{result.failed ? "Error output" : "Output"}</span>
+            {name === "edit" ? <Diff text={result.body} /> : <pre className="output">{result.body}</pre>}
+          </div>
+        )}
         <Pictures list={result?.pictures} />
       </div>
     </details>
@@ -599,33 +684,42 @@ function Activity({turn}) {
     counts.set(call.name, (counts.get(call.name) || 0) + 1);
     if (turn.results.get(call.id)?.failed) failed++;
   }
-  return <details className="turnTools" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary><span>{turn.calls.length} tool {turn.calls.length === 1 ? 'call' : 'calls'}</span> · {[...counts].map(([name,n]) => `${name} ×${n}`).join(' · ')}
-      {failed > 0 && <b className="error"> · {failed} failed</b>}
+  return <details className={"turnTools" + (failed > 0 ? " hasError" : "")} data-calls={turn.calls.map(c => c.name + (turn.results.get(c.id)?.failed ? '!' : '')).join(' ')} onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>
+      <ChevronDown className="toolChevron" aria-hidden="true" />
+      <i className="toolDot" aria-hidden="true" />
+      <span className="turnToolsCount">{turn.calls.length} tool {turn.calls.length === 1 ? 'call' : 'calls'}</span>
+      <span className="turnToolsList ellipsis">
+        {[...counts].map(([name,n]) => (
+          <em key={name} className="toolPill" data-kind={toolKind(name, false)}>{name}{n > 1 ? ` ×${n}` : ''}</em>
+        ))}
+      </span>
+      {failed > 0 && <b className="error">{failed} failed</b>}
     </summary>
-    {open && turn.calls.map(c => <Tool key={c.id} call={c} result={turn.results.get(c.id)} />)}
+    {open && <div className="turnToolsBody">{turn.calls.map(c => <Tool key={c.id} call={c} result={turn.results.get(c.id)} />)}</div>}
   </details>;
 }
-export const Transcript = memo(function Transcript({ rows, stream, busy, fork, note, find, status, tools, live, after, recalled }) {
+export const Transcript = memo(function Transcript({ rows, totalRows, onLoadMore, stream, busy, fork, note, find, status, tools, live, after, recalled, compactTools = true }) {
   const [limit, expand] = useState(80);
   const groups = turns(rows, busy);
   let start = find ? 0 : Math.max(0, rows.length - limit);
   while (start > 0 && rows[start].role !== 'user') start--;
   const visible = rows.slice(start);
+  const hidden = Math.max(0, (totalRows || rows.length) - visible.length);
   const toolIds = new Set(visible.flatMap(r => r.calls || []).map(c => c.id));
   const lastUser = visible.findLast((r) => r.role === "user")?.id;
   let previous = "";
   return (
     <>
-      {visible.length < rows.length && (
-        <button className="secondary full" onClick={() => expand((n) => n + 120)}>
-          Show older messages · {rows.length - visible.length} entries
+      {hidden > 0 && (
+        <button className="secondary full" onClick={() => (visible.length === rows.length && onLoadMore ? onLoadMore() : expand((n) => n + 120))}>
+          Show older messages · {hidden} entries
         </button>
       )}
       {visible.map((row) => {
         const user = row.role === "user";
         const turn = groups.get(row);
-        const folded = !find && !turn.running && turn.calls.length > 0;
+        const folded = compactTools && !find && !turn.running && turn.calls.length > 0;
         const final = turn.end === row && !turn.running;
         const duration = final && elapsed(turn);
         if (folded && !final && row.calls?.length && !row.body && !row.error && !row.images) return null;
@@ -668,7 +762,7 @@ export const Transcript = memo(function Transcript({ rows, stream, busy, fork, n
               <div className="bubble">
                 {rulesAt > 0 ? <>{row.body.startsWith('Supergoal round ') ? row.body.split('.')[0] : row.body.slice(0, rulesAt)}<details className="roundRules">
                   <summary>Supergoal instructions</summary>{row.body.startsWith('Supergoal round ') ? row.body : row.body.slice(rulesAt + 2)}
-                </details></> : row.body}
+                </details></> : <UserText text={row.body} />}
                 {row.images > 0 && !row.pictures?.length && <small>{row.images} image attachment(s)</small>}
                 <Pictures list={row.pictures} />
                 {row.id === lastUser && recalled > 0 && (
@@ -765,7 +859,7 @@ export function Picker({ title, items, close, placeholder = "Search…", selecte
       `${item.label} ${item.sub || ""} ${item.keywords || ""}`.toLowerCase().includes(q.toLowerCase()),
   );
   useEffect(() => {
-    list.current?.children[pos]?.scrollIntoView({ block: "nearest" });
+    list.current?.querySelectorAll(':scope > button')[pos]?.scrollIntoView({ block: "nearest" });
   }, [pos]);
   function choose(item) {
     if (item) {
@@ -799,14 +893,17 @@ export function Picker({ title, items, close, placeholder = "Search…", selecte
       />
       <div className="options" ref={list}>
         {filtered.map((item, i) => (
-          <button className={i === pos ? "hovered" : ""} key={item.id || i} onClick={() => choose(item)}>
-            {item.icon ? <item.icon /> : <BookOpen />}
+          <Fragment key={item.id || i}>
+          {item.section && item.section !== filtered[i-1]?.section && <div style={{padding:'10px 12px 4px',fontSize:11,fontWeight:650,letterSpacing:'.06em',opacity:.72}}>{item.section}</div>}
+          <button className={i === pos ? "hovered" : ""} onClick={() => choose(item)}>
+            {item.mark || (item.icon ? <item.icon /> : <BookOpen />)}
             <span className="ellipsis">
               {item.label}
               {item.sub && <small className="ellipsis">{item.sub}</small>}
             </span>
-            {selected === item.id ? <Check className="success" /> : item.hint ? <kbd>{item.hint}</kbd> : null}
+            {selected !== undefined && selected === item.id ? <Check className="success" /> : item.hint ? <kbd>{item.hint}</kbd> : null}
           </button>
+          </Fragment>
         ))}
         {!filtered.length && <p className="muted">No matches</p>}
       </div>

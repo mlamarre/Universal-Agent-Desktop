@@ -74,6 +74,9 @@ function host(win,emit,request){
  function browser(){
   if(view)return view;
   view=new WebContentsView({webPreferences:browserSession()});const w=view.webContents;guard(w);win().contentView.addChildView(view);
+  w.on('before-input-event', (_,input) => {
+    if(input.type==='keyDown' && input.key==='Escape') emit('browserEscape',{});
+  });
   const changed=()=>emit('location',{url:w.getURL(),title:w.getTitle(),loading:w.isLoading()});
   for(const name of ['did-navigate','did-navigate-in-page','did-stop-loading','page-title-updated'])w.on(name,changed);
   return view;
@@ -94,7 +97,15 @@ function host(win,emit,request){
   'host.share':({id})=>{sharedWindow=id||null;return sharedWindow;},'host.capture':capture,
   'pty.start':ptyStart,'pty.input':({data})=>terminal?.write(data),'pty.stop':ptyClose,
   'pty.resize':({cols,rows})=>{if(terminal&&cols>1&&rows>1&&cols<=1000&&rows<=500)terminal.resize(cols,rows);},
-  'browser.go':navigate,'browser.bounds':({x,y,width,height,hidden})=>{if(hidden){view?.setVisible(false);return;}const v=browser();v.setBounds({x,y,width,height});v.setVisible(true);},
+  'browser.go':navigate,'browser.bounds':({x,y,width,height,hidden,expanded})=>{
+    if(hidden){view?.setVisible(false);return;}
+    const v=browser();
+    if(expanded){
+      const area=win().getContentBounds();
+      x=0; width=area.width; height=Math.max(0,area.height-y);
+    }
+    v.setBounds({x,y,width,height});v.setVisible(true);
+  },
   'google.login':account.login,'google.search':account.search,'google.disconnect':account.disconnect,'google.cancel':account.cancel,
   'update.configure':channel.configure,'update.check':channel.check,'update.reveal':()=>shell.openPath(channel.staging)
  };

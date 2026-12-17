@@ -1,5 +1,8 @@
 # Optical Bench — design plan
 
+> **Superseded.** Fulgurite (`docs/FULGURITE.md`) is the whole interface since 0.2.27, in every
+> ground. This plan describes what it replaced and is kept for history.
+
 Hand-off doc for whoever continues this (including GPT-6.3 Astra). It covers the concept, the
 rendering design, every surface, motion, the feature map, and what is still open. Section 9 lists
 the files.

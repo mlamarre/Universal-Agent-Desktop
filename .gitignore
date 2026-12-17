@@ -4,3 +4,5 @@ release/
 *.log
 *.local
 .env*
+lab/runs/
+.uad-ready-*

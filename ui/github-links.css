@@ -1,0 +1,54 @@
+:is(.bubble, .markdown) .webLink.githubLink {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  padding: 1px 4px 1px 7px;
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+:is(.bubble, .markdown) .webLink.githubLink a {
+  min-width: 0;
+  font-weight: 550;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+:is(.bubble, .markdown) .githubLink a svg {
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+}
+:is(.bubble, .markdown) .githubLink a svg:first-child {
+  margin: 0 5px 0 0;
+}
+:is(.bubble, .markdown) .githubLink a svg:last-child {
+  margin: 0 0 0 3px;
+  opacity: 0.7;
+}
+:is(.bubble, .markdown) .webLink.githubLink a:hover {
+  text-decoration: underline;
+}
+:is(.bubble, .markdown) .githubLink button.reveal {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  padding: 3px;
+  margin-left: 1px;
+  border-radius: 4px;
+  opacity: 0.6;
+}
+:is(.bubble, .markdown) .githubLink button.reveal:is(:hover, :focus-visible) {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+:is(.bubble, .markdown) .githubLink button.reveal:focus-visible {
+  outline: 1px solid currentColor;
+}

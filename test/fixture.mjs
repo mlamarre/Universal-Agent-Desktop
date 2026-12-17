@@ -23,7 +23,8 @@ export async function fixture() {
     requests.push(data);
     const last = data.messages.at(-1);
     const text = typeof last.content === "string" ? last.content : last.content?.[0]?.text || "";
-    const tool = last.role === "user" && text.match(/^(write|read|consult|bash|ask_supervisor) test/)?.[1];
+    const loop = data.messages.length < 22 && data.messages.some(m => m.role==='user' && JSON.stringify(m.content).includes('loop guard test'));
+    const tool = loop ? 'read' : last.role === "user" && text.match(/^(write|read|consult|bash|ask_supervisor) test/)?.[1];
     const args = {
       ask_supervisor: { question: 'What should I verify?' },
       read: { path: "hello.md", offset: 1, limit: 5, ...(data.model==='adaptive-test'?{next_phase:'diagnose'}:{}) },
@@ -50,6 +51,11 @@ export async function fixture() {
       res.end('data: [DONE]\n\n');
       return;
     }
+    if (data.messages.length<18 && data.messages.some(m=>m.role==='user' && JSON.stringify(m.content).includes('truncated write test'))) {
+      chunk({tool_calls:[{index:0,id:'cut_'+data.messages.length,type:'function',function:{name:'write',arguments:'{"path":"partial.txt","content":"unfinished'}}]},'length');
+      res.end('data: [DONE]\n\n');
+      return;
+    }
     if (text.startsWith("wait test")) {
       res.flushHeaders();
       return;
@@ -70,6 +76,8 @@ export async function fixture() {
       chunk({ content: "Round one.\nSUPERGOAL: WAIT 45 minutes — local test" });
     else if (text.startsWith("Supergoal round 2.") && text.includes("Goal: supergoal cycle test"))
       chunk({ content: "Round two.\nSUPERGOAL: DONE — local test finished" });
+    else if (text.startsWith('local viewer test '))
+      chunk({content:`[Open study](${text.slice('local viewer test '.length).trim()})`});
     else if (text.startsWith("formats test"))
       chunk({
         content:

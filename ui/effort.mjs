@@ -3,7 +3,7 @@ export function effortFor(model, choice, task = '', rows = [], attachments = 0) 
   const levels = model?.levels || [];
   if (!model?.reasoning || !levels.length) return 'off';
   const pick = (...options) => options.find(v => levels.includes(v)) || levels[0];
-  if (choice !== 'auto') return pick(choice, 'medium', 'low');
+  if (choice !== 'auto') return pick(choice, ...(model.variants ? [model.id.split('-').at(-1)] : []), 'medium', 'low');
   const trimmed = String(task || '').trim();
   if (/^(hi|hello|bonjour|salut|thanks|merci|ok|okay|yes|no|test)[.!?\s]*$/i.test(trimmed)) return pick('off','minimal','low');
   const recent = rows.slice(rows.findLastIndex(r => r.role === 'user'));
@@ -57,7 +57,7 @@ export function presetFor(models = [], currentKey = '', tier = 'balanced') {
         : tier === 'deep'
           ? findBy(same, [/neon-high/i, /opus.*high/i, /-high$/i]) || cur
           : findBy(same, [/carbon-medium/i, /neon-medium/i, /sonnet.*medium/i, /-medium$/i]) || cur;
-    return { model: target.key, level: 'off' };
+    return { model: target.key, level: target.variants ? target.id.split('-').at(-1) : 'off' };
   }
   const target =
     tier === 'fast'

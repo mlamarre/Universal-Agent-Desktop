@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {contextWindow,installAdaptive,controller} from '../desktop/adaptive.mjs';
+import {contextWindow,installAdaptive,controller,isPrefixSensitiveThinking,preferredLeanPrefixLevel} from '../desktop/adaptive.mjs';
+import {desktopTools} from '../desktop/lab.mjs';
 const result=(text,isError=false)=>({role:'toolResult',toolName:'read',isError,content:[{type:'text',text}]});
 
 test('archive recovers exact branch-local slices after reload; keep recent outputs, failures and multimodal blocks',async()=>{
@@ -134,4 +135,109 @@ test('controller keeps high for planning and diagnosis, steps down for execution
  const lean=controller(['low','medium','high'],'high',true);
  lean([]);
  assert.deepEqual(lean(res('edit'),undefined,'e'),['low','after edit']);
+});
+
+test('Gufo Auto keeps a stable prefix until two failed steps, then holds High', async () => {
+ const gufoModel = {
+  id: 'qwen4-gufo',
+  provider: 'swift',
+  contextWindow: 196608,
+  maxTokens: 4096,
+  samplingParamsByThinkingLevel: {
+   off: { reasoning_effort: 'off', temperature: 0 },
+   low: { reasoning_effort: 'low' },
+   high: { reasoning_effort: 'high' },
+  },
+ };
+ const cloudModel = { id: 'gpt-x', provider: 'openai', contextWindow: 128000, maxTokens: 16384 };
+ assert.equal(isPrefixSensitiveThinking(gufoModel), true);
+ assert.equal(isPrefixSensitiveThinking(cloudModel), false);
+
+ let emit;
+ const session = {
+  agent: { prepareRequest: async (r) => ({ ...r, model: gufoModel, thinkingLevel: 'low', context: { messages: [] } }) },
+  model: gufoModel,
+  subscribe: (f) => { emit = (message) => f({ type: 'message_end', message }); },
+  thinkingLevel: 'low',
+  supportsThinking: () => true,
+  getAvailableThinkingLevels: () => ['off', 'minimal', 'low', 'high', 'xhigh'],
+ };
+ const policy = installAdaptive(session, null, true, () => {}, 0.9, true);
+ const seen = [];
+ for (const [msg, hint] of [
+  [null, undefined],
+  [{ role: 'toolResult', toolName: 'read', isError: false, content: [{ type: 'text', text: 'ok' }] }, 'diagnose'],
+  [{ role: 'toolResult', toolName: 'bash', isError: true, content: [{ type: 'text', text: 'fail' }] }, undefined],
+  [{ role: 'toolResult', toolName: 'bash', isError: true, content: [{ type: 'text', text: 'fail2' }] }, undefined],
+  [{ role: 'toolResult', toolName: 'write', isError: true, content: [{ type: 'text', text: 'truncated' }] }, undefined],
+  [{ role: 'toolResult', toolName: 'read', isError: false, content: [{ type: 'text', text: 'ok' }] }, 'diagnose'],
+ ]) {
+  if (msg) emit(msg);
+  if (hint) policy.suggest(hint);
+  const p = await session.agent.prepareRequest({});
+  seen.push(p.thinkingLevel);
+  emit({ role: 'assistant', timestamp: seen.length, usage: { input: 100, cacheRead: 4000 } });
+ }
+ assert.deepEqual(seen, ['low', 'low', 'low', 'high', 'high', 'high']);
+});
+
+test('desktopTools omits usage/applications in lean mode and adaptive folds stale verify_artifact results', () => {
+ const full = desktopTools('code', { lean: false, web: false }, async () => {}, () => ({})).map((t) => t.name);
+ const lean = desktopTools('code', { lean: true, web: false }, async () => {}, () => ({})).map((t) => t.name);
+ assert.ok(full.includes('usage') && full.includes('applications'));
+ assert.ok(!lean.includes('usage') && !lean.includes('applications'));
+ assert.ok(lean.includes('lab_inventory'));
+
+ const bigReport = JSON.stringify({ kind: 'html', ok: true, detail: 'x'.repeat(2400) });
+ const msgs = [
+  { role: 'user', content: 'check' },
+  { role: 'toolResult', toolName: 'verify_artifact', isError: false, content: [{ type: 'text', text: bigReport }] },
+  { role: 'assistant', content: [{ type: 'text', text: 'done 1' }] },
+  { role: 'toolResult', toolName: 'read', isError: false, content: [{ type: 'text', text: 'y'.repeat(12000) }] },
+  { role: 'assistant', content: [{ type: 'text', text: 'done 2' }] },
+  { role: 'user', content: 'latest' },
+ ];
+ const cw = contextWindow(() => msgs.map((m) => ({ message: m })), true, 's-va');
+ const projected = cw.project(msgs, 8192);
+ assert.ok(projected.omitted > 1000, 'stale verify_artifact output should fold in lean mode');
+ assert.match(projected.messages[1].content[0].text, /Historical verify_artifact/);
+});
+
+test('Auto preserves sampled low while explicit greedy Minimal remains available', () => {
+ const gufo = {
+  id: 'qwen4-gufo',
+  thinkingLevelMap: { minimal: 'low', medium: null, xhigh: 'xhigh' },
+  samplingParamsByThinkingLevel: {
+   off: { reasoning_effort: 'off', temperature: 0 },
+   minimal: { reasoning_effort: 'low', temperature: 0 },
+   low: { reasoning_effort: 'low' },
+   high: { reasoning_effort: 'high' },
+  },
+ };
+ const llamaLocal = {
+  id: 'swift-local',
+  thinkingLevelMap: { minimal: null, medium: null, xhigh: 'xhigh' },
+  samplingParamsByThinkingLevel: {
+   off: { temperature: 0.6, chat_template_kwargs: { enable_thinking: false, reasoning_effort: 'off' } },
+   low: { chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'low' } },
+   high: { chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'high' } },
+  },
+ };
+ const minIsOff = {
+  id: 'other-local',
+  thinkingLevelMap: { minimal: 'off', medium: null },
+  samplingParamsByThinkingLevel: {
+   minimal: { reasoning_effort: 'off', temperature: 0 },
+   low: { reasoning_effort: 'low' },
+  },
+ };
+ assert.equal(preferredLeanPrefixLevel(gufo, 'medium'), 'low');
+ assert.equal(preferredLeanPrefixLevel(gufo, 'low'), 'low');
+ assert.equal(preferredLeanPrefixLevel(gufo, 'minimal'), 'minimal');
+ assert.equal(preferredLeanPrefixLevel(gufo, 'high'), 'high');
+ assert.equal(preferredLeanPrefixLevel(gufo, 'off'), 'off');
+ assert.equal(preferredLeanPrefixLevel(llamaLocal, 'medium'), 'low');
+ assert.equal(preferredLeanPrefixLevel(llamaLocal, 'low'), 'low');
+ assert.equal(preferredLeanPrefixLevel(minIsOff, 'medium'), 'low');
+ assert.equal(preferredLeanPrefixLevel({ id: 'cloud' }, 'medium'), 'medium');
 });
